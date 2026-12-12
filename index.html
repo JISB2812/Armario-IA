@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#111318" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="icon" href="./icons/icon-192.png" />
+<link rel="apple-touch-icon" href="./icons/icon-192.png" />
+<title>Armario IA</title>
+</head>
+<body>
+<header id="topbar"><span class="brand">Armario<b>IA</b></span><span id="syncState" class="pill"></span></header>
+<main id="app"></main>
+<nav id="tabs">
+  <a href="#/inicio" data-t="inicio"><i>⌂</i>Inicio</a>
+  <a href="#/cuerpo" data-t="cuerpo"><i>◎</i>Cuerpo</a>
+  <a href="#/armario" data-t="armario"><i>▦</i>Armario</a>
+  <a href="#/outfits" data-t="outfits"><i>✦</i>Outfits</a>
+  <a href="#/pelo" data-t="pelo"><i>✂</i>Pelo</a>
+  <a href="#/ajustes" data-t="ajustes"><i>⚙</i>Ajustes</a>
+</nav>
+<div id="toast"></div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

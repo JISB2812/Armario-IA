@@ -1,0 +1,11 @@
+{
+  "appId": "cl.jisb.armarioia",
+  "appName": "Armario IA",
+  "webDir": "dist",
+  "server": {
+    "url": "https://jisb2812.github.io/armario-ia/",
+    "errorPath": "offline.html",
+    "androidScheme": "https"
+  },
+  "android": { "allowMixedContent": false }
+}

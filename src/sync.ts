@@ -1,0 +1,102 @@
+// Optional cloud sync between devices (APK <-> Chrome) using the user's own Supabase project.
+// Local-first: IndexedDB is the source of truth on each device; records merge by last-write-wins.
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { settings, all, getRaw, put, STORE_NAMES, onChange, type Rec, type StoreName } from "./db";
+
+export const SETUP_SQL = `create table if not exists public.armario_records (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  store text not null,
+  id text not null,
+  updated_at bigint not null,
+  data jsonb not null,
+  primary key (user_id, store, id)
+);
+alter table public.armario_records enable row level security;
+create policy "own rows" on public.armario_records
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);`;
+
+let sb: SupabaseClient | null = null;
+let busy = false;
+let timer: any;
+type State = "off" | "out" | "ok" | "sync" | "err";
+let stateCb: (s: State, msg?: string) => void = () => {};
+export const onSyncState = (f: typeof stateCb) => (stateCb = f);
+
+export function supa() {
+  const s = settings();
+  if (!s.sbUrl || !s.sbKey) return null;
+  if (!sb) sb = createClient(s.sbUrl, s.sbKey, { auth: { persistSession: true, autoRefreshToken: true } });
+  return sb;
+}
+export function resetClient() { sb = null; }
+
+export async function session() {
+  const c = supa();
+  if (!c) return null;
+  return (await c.auth.getSession()).data.session;
+}
+export async function signIn(email: string, password: string, create: boolean) {
+  const c = supa();
+  if (!c) throw new Error("Configura URL y anon key de Supabase");
+  const r = create ? await c.auth.signUp({ email, password }) : await c.auth.signInWithPassword({ email, password });
+  if (r.error) throw r.error;
+  if (create && !r.data.session) return "confirm";
+  await syncNow();
+  return "ok";
+}
+export async function signOut() { await supa()?.auth.signOut(); stateCb("out"); }
+
+const LAST = "armario-lastsync";
+export async function syncNow(): Promise<string> {
+  const c = supa();
+  if (!c) { stateCb("off"); return "off"; }
+  const ses = await session();
+  if (!ses) { stateCb("out"); return "out"; }
+  if (busy) return "busy";
+  busy = true;
+  stateCb("sync");
+  try {
+    const last = Number(localStorage.getItem(LAST) || 0);
+    const started = Date.now();
+    // pull remote changes
+    let pulled = 0;
+    for (let from = 0; ; from += 200) {
+      const { data, error } = await c.from("armario_records").select("store,id,updated_at,data").gt("updated_at", last).order("updated_at").range(from, from + 199);
+      if (error) throw error;
+      for (const row of data || []) {
+        const store = row.store as StoreName;
+        if (!STORE_NAMES.includes(store)) continue;
+        const cur = await getRaw(store, row.id);
+        if (!cur || cur.updatedAt < row.updated_at) { await put(store, row.data as Rec, { silent: true, keepTime: true }); pulled++; }
+      }
+      if (!data || data.length < 200) break;
+    }
+    // push local changes
+    let pushed = 0;
+    for (const store of STORE_NAMES) {
+      const recs = (await all<Rec>(store, true)).filter((r) => r.updatedAt > last);
+      for (let i = 0; i < recs.length; i += 20) {
+        const batch = recs.slice(i, i + 20).map((r) => ({ store, id: r.id, updated_at: r.updatedAt, data: r }));
+        const { error } = await c.from("armario_records").upsert(batch, { onConflict: "user_id,store,id" });
+        if (error) throw error;
+        pushed += batch.length;
+      }
+    }
+    localStorage.setItem(LAST, String(started - 5000));
+    stateCb("ok", `↑${pushed} ↓${pulled}`);
+    if (pulled) window.dispatchEvent(new Event("armario-synced"));
+    return `ok ↑${pushed} ↓${pulled}`;
+  } catch (e: any) {
+    stateCb("err", e.message);
+    throw e;
+  } finally {
+    busy = false;
+  }
+}
+
+export function startAutoSync() {
+  onChange(() => { clearTimeout(timer); timer = setTimeout(() => syncNow().catch(() => {}), 2500); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow().catch(() => {}); });
+  setInterval(() => syncNow().catch(() => {}), 60_000);
+  syncNow().catch(() => {});
+}

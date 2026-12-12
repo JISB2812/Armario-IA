@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Armario IA</string>
+    <string name="title_activity_main">Armario IA</string>
+    <string name="package_name">cl.jisb.armarioia</string>
+    <string name="custom_url_scheme">cl.jisb.armarioia</string>
+</resources>

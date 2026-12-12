@@ -1,0 +1,156 @@
+import { createStore, get, set, del, entries } from "idb-keyval";
+
+export type Rec = { id: string; updatedAt: number; deleted?: boolean };
+
+export type Item = Rec & {
+  img: string; // dataURL jpeg
+  name: string;
+  category: string; // top, bottom, outerwear, dress, shoes, accessory, bag, other
+  subcategory: string;
+  colors: { name: string; hex: string }[];
+  pattern: string;
+  material: string;
+  fit: string;
+  formality: number; // 1-5
+  seasons: string[];
+  styles: string[];
+  notes: string;
+  wornCount: number;
+  lastWorn?: number;
+  favorite?: boolean;
+};
+
+export type Outfit = Rec & {
+  title: string;
+  occasion: string;
+  itemIds: string[];
+  why: string;
+  stylingTips: string[];
+  missing: string[];
+  score: number;
+  rating?: number; // 1-5 user feedback
+  feedback?: string;
+  worn?: number[];
+  saved?: boolean;
+  tryOnImg?: string;
+};
+
+export type Body = Rec & {
+  heightCm: number;
+  sex: string;
+  front?: string; // dataURL
+  side?: string;
+  moldeFront?: string;
+  moldeSide?: string;
+  measures: Record<string, number>;
+  ratios: Record<string, number>;
+  shape: string;
+  skinHex?: string;
+  hairHex?: string;
+  analysis?: any; // Claude analysis
+};
+
+export type Face = Rec & {
+  photo?: string;
+  metrics: Record<string, number>;
+  shapeGuess: string;
+  analysis?: any;
+  previews?: { style: string; img: string }[];
+};
+
+export type Pref = Rec & { summary: string; likes: string[]; dislikes: string[]; style: string; budget: string; notes: string; aiProfile?: string };
+
+const stores = {
+  items: createStore("armario-items", "kv"),
+  outfits: createStore("armario-outfits", "kv"),
+  profile: createStore("armario-profile", "kv"), // body, face, pref docs keyed by id
+};
+export type StoreName = keyof typeof stores;
+export const STORE_NAMES = Object.keys(stores) as StoreName[];
+
+type Listener = (store: StoreName) => void;
+const listeners: Listener[] = [];
+export const onChange = (f: Listener) => listeners.push(f);
+const emit = (s: StoreName) => listeners.forEach((f) => f(s));
+
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+export async function put<T extends Rec>(store: StoreName, rec: T, opts: { silent?: boolean; keepTime?: boolean } = {}) {
+  if (!opts.keepTime) rec.updatedAt = Date.now();
+  await set(rec.id, rec, stores[store]);
+  if (!opts.silent) emit(store);
+  return rec;
+}
+export async function getRec<T extends Rec>(store: StoreName, id: string): Promise<T | undefined> {
+  const r = (await get(id, stores[store])) as T | undefined;
+  return r && !r.deleted ? r : undefined;
+}
+export async function getRaw<T extends Rec>(store: StoreName, id: string): Promise<T | undefined> {
+  return (await get(id, stores[store])) as T | undefined;
+}
+export async function all<T extends Rec>(store: StoreName, includeDeleted = false): Promise<T[]> {
+  const e = await entries(stores[store]);
+  return (e.map(([, v]) => v) as T[]).filter((r) => includeDeleted || !r.deleted).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+export async function remove(store: StoreName, id: string) {
+  // tombstone for sync
+  const r = await getRaw(store, id);
+  if (!r) return;
+  await put(store, { id, updatedAt: Date.now(), deleted: true } as Rec);
+}
+export async function purge(store: StoreName, id: string) {
+  await del(id, stores[store]);
+}
+
+// Settings live in localStorage (per device, never synced: API keys stay local)
+export type Settings = {
+  apiKey: string;
+  model: string;
+  falKey: string;
+  falEditModel: string;
+  falTryOnModel: string;
+  sbUrl: string;
+  sbKey: string;
+  city: string;
+};
+const DEF: Settings = {
+  apiKey: "",
+  model: "claude-opus-5-5",
+  falKey: "",
+  falEditModel: "fal-ai/nano-banana-pro/edit",
+  falTryOnModel: "fal-ai/fashn/tryon/v1.6",
+  sbUrl: "",
+  sbKey: "",
+  city: "",
+};
+export function settings(): Settings {
+  try {
+    return { ...DEF, ...JSON.parse(localStorage.getItem("armario-settings") || "{}") };
+  } catch {
+    return { ...DEF };
+  }
+}
+export function saveSettings(s: Partial<Settings>) {
+  localStorage.setItem("armario-settings", JSON.stringify({ ...settings(), ...s }));
+}
+
+export async function exportAll() {
+  const out: Record<string, Rec[]> = {};
+  for (const s of STORE_NAMES) out[s] = await all(s, true);
+  return { app: "armario-ia", version: 1, exportedAt: Date.now(), data: out };
+}
+export async function importAll(json: any) {
+  if (json?.app !== "armario-ia") throw new Error("Archivo no válido");
+  let n = 0;
+  for (const s of STORE_NAMES) {
+    for (const r of (json.data?.[s] || []) as Rec[]) {
+      const cur = await getRaw(s, r.id);
+      if (!cur || cur.updatedAt < r.updatedAt) {
+        await put(s, r, { silent: true, keepTime: true });
+        n++;
+      }
+    }
+    emit(s);
+  }
+  return n;
+}
