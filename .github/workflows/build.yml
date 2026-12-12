@@ -53,6 +53,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: dist, path: dist }
       - run: npm ci
+      - name: Signing key (generated once, kept in the Actions cache, never committed)
+        uses: actions/cache@v4
+        with:
+          path: ks
+          key: armario-signing-key-v1
+      - name: Create key if missing
+        run: |
+          if [ ! -f ks/armario.keystore ]; then
+            mkdir -p ks
+            openssl rand -hex 16 > ks/pass
+            keytool -genkeypair -keystore ks/armario.keystore -storepass "$(cat ks/pass)" -keypass "$(cat ks/pass)" -alias armario -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=Armario IA"
+          fi
+          cp ks/armario.keystore android/app/armario.keystore
+          echo "KS_PASS=$(cat ks/pass)" >> "$GITHUB_ENV"
       - run: npx cap sync android
       - name: Version code
         run: |

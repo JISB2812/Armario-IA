@@ -19,9 +19,9 @@ android {
     signingConfigs {
         armario {
             storeFile file("armario.keystore")
-            storePassword "armario123"
+            storePassword System.getenv("KS_PASS") ?: "armario123"
             keyAlias "armario"
-            keyPassword "armario123"
+            keyPassword System.getenv("KS_PASS") ?: "armario123"
         }
     }
     buildTypes {
