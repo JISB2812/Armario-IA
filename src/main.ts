@@ -26,7 +26,7 @@ async function guard<T>(el: HTMLElement | null, msg: string, fn: () => Promise<T
     return await fn();
   } catch (e: any) {
     console.error(e);
-    const m = e?.status === 401 ? "API key inválida. Revísala en Ajustes." : e?.status === 429 ? "Límite de uso de la API alcanzado, espera un momento." : e?.message || String(e);
+    const m = e?.status === 401 ? e.message?.includes("Google") ? e.message : "API key inválida. Revísala en Ajustes." : e?.status === 429 ? e.message?.includes("cuota") ? e.message : "Límite de uso de la API alcanzado, espera un momento." : e?.message || String(e);
     if (el) el.innerHTML = `<div class="card warn">⚠️ ${esc(m)}</div>`;
     else toast("⚠️ " + m, 4500);
     void prev;
@@ -74,7 +74,7 @@ async function inicio() {
   const face = await getRec<Face>("profile", "face");
   const outs = await all<Outfit>("outfits");
   const steps = [
-    [!!s.apiKey, "Agrega tu API key de Anthropic", "#/ajustes"],
+    [AI.hasKey(), "Pega tu API key gratuita de Google (1 minuto)", "#/ajustes"],
     [!!body, "Escanea tu cuerpo (molde)", "#/cuerpo"],
     [items.length >= 5, `Escanea tu ropa (${items.length}/5+)`, "#/armario"],
     [!!face, "Analiza tu rostro para cortes de pelo", "#/pelo"],
@@ -179,7 +179,7 @@ async function cuerpo() {
     <p style="margin-top:8px">Forma calculada: <b>${esc(bb.shape)}</b> ${bb.skinHex ? `· Piel <span class="sw" style="background:${bb.skinHex}"></span>` : ""} ${bb.hairHex ? `· Pelo <span class="sw" style="background:${bb.hairHex}"></span>` : ""}</p>
     <button class="btn wide" id="ana" style="margin-top:10px">✦ ${a ? "Rehacer" : "Hacer"} análisis de imagen con IA</button></div>
     <div id="anaOut">${a ? bodyAnalysisHtml(a) : ""}</div>`;
-    $("#ana").onclick = () => guard($("#anaOut"), "Claude está analizando tu cuerpo, colorimetría y proporciones…", async () => {
+    $("#ana").onclick = () => guard($("#anaOut"), "La IA está analizando tu cuerpo, colorimetría y proporciones…", async () => {
       bb.analysis = await AI.analyzeBody(bb);
       await put("profile", bb);
       $("#anaOut").innerHTML = bodyAnalysisHtml(bb.analysis);
@@ -368,7 +368,7 @@ async function maybeLearn() {
   const outs = (await all<Outfit>("outfits")).filter((o) => o.rating || o.worn?.length);
   const pref = (await getRec<Pref>("profile", "pref")) || ({ id: "pref", updatedAt: 0, summary: "", likes: [], dislikes: [], style: "", budget: "", notes: "" } as Pref);
   const last = Number(localStorage.getItem("armario-learned") || 0);
-  if (learning || outs.length < 3 || outs.length - last < 3 || !settings().apiKey) return;
+  if (learning || outs.length < 3 || outs.length - last < 3 || !AI.hasKey()) return;
   learning = true;
   try {
     const r = await AI.learnTaste();
@@ -396,7 +396,7 @@ async function outfits() {
       <button class="btn wide" id="go" style="margin-top:12px">✦ Crear outfits</button></div><div id="out"></div>`;
     $$(".chip[data-oc]").forEach((c) => (c.onclick = () => ($<HTMLInputElement>("#oc").value = c.dataset.oc!)));
     $("#gw").onclick = async () => { $<HTMLInputElement>("#wx").value = "Obteniendo…"; $<HTMLInputElement>("#wx").value = await weather().catch(() => "") || ""; if (!$<HTMLInputElement>("#wx").value) toast("No pude obtener el clima; agrega tu ciudad en Ajustes"); };
-    $("#go").onclick = () => guard($("#out"), "Claude está combinando tu armario…", async () => {
+    $("#go").onclick = () => guard($("#out"), "La IA está combinando tu armario…", async () => {
       const r = await AI.suggestOutfits({ occasion: $<HTMLInputElement>("#oc").value, weather: $<HTMLInputElement>("#wx").value, mood: $<HTMLInputElement>("#md").value, count: Number($<HTMLSelectElement>("#ct").value), mustInclude: must ? [must] : [] });
       const out = $("#out");
       out.innerHTML = "";
@@ -476,7 +476,7 @@ async function pelo() {
   show();
   $("#an").onclick = () => {
     if (!f.photo) return toast("Primero toma una selfie");
-    guard($("#hOut"), "Claude está analizando tu rostro y tipo de pelo…", async () => {
+    guard($("#hOut"), "La IA está analizando tu rostro y tipo de pelo…", async () => {
       f.analysis = await AI.analyzeHair(f, $<HTMLInputElement>("#wish").value);
       await put("profile", f);
       show();
@@ -489,15 +489,25 @@ async function ajustes() {
   const s = settings();
   const ses = await session().catch(() => null);
   app.innerHTML = `<h1>Ajustes</h1>
-  <div class="card"><h3>IA (Anthropic Claude)</h3>
-    <label>API key de Anthropic</label><input id="k" type="password" value="${esc(s.apiKey)}" placeholder="sk-ant-…">
-    <p class="small mut">Créala en <a target="_blank" rel="noopener" href="https://platform.claude.com/settings/keys">platform.claude.com → API keys</a>. Se guarda solo en este dispositivo y se envía únicamente a Anthropic.</p>
-    <label>Modelo</label><select id="mo">${[["claude-opus-5-5", "Claude Opus 5.5 (mejor calidad, recomendado)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (más barato)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (muy barato, menos preciso)"]].map(([v, l]) => `<option value="${v}" ${s.model === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+  <div class="card"><h3>Motor de IA</h3>
+    <label>Proveedor</label><select id="pv"><option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — GRATIS (recomendado)</option><option value="claude" ${s.provider === "claude" ? "selected" : ""}>Anthropic Claude — de pago</option></select>
+    <div id="pgem" style="display:${s.provider === "gemini" ? "block" : "none"}">
+      <p class="small mut"><b>Cómo obtener tu key gratis (1 min):</b> abre <a target="_blank" rel="noopener" href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>, inicia sesión con tu cuenta Google, toca <i>Create API key</i> y pégala aquí. No pide tarjeta.</p>
+      <label>API key de Google</label><input id="gk" type="password" value="${esc(s.geminiKey)}" placeholder="AIza…">
+      <label>Modelo</label><select id="gm">${AI.GEMINI_MODELS.map(([v, l]) => `<option value="${v}" ${s.geminiModel === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <p class="small mut">⚠️ En el plan gratuito Google puede usar lo que envíes (incluidas tus fotos) para mejorar sus productos. Si prefieres privacidad total, usa Claude o una cuenta de Google con facturación.</p>
+    </div>
+    <div id="pcl" style="display:${s.provider === "claude" ? "block" : "none"}">
+      <label>API key de Anthropic</label><input id="k" type="password" value="${esc(s.apiKey)}" placeholder="sk-ant-…">
+      <p class="small mut">Créala en <a target="_blank" rel="noopener" href="https://platform.claude.com/settings/keys">platform.claude.com → API keys</a> (de pago por uso, sin plan gratis).</p>
+      <label>Modelo</label><select id="mo">${[["claude-opus-5-5", "Claude Opus 5.5 (mejor calidad)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (más barato)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (muy barato)"]].map(([v, l]) => `<option value="${v}" ${s.model === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+    </div>
     <label>Ciudad (para el clima si no das ubicación)</label><input id="ci" value="${esc(s.city)}" placeholder="ej: Santiago">
+    <p class="small mut">La key se guarda solo en este dispositivo y se envía únicamente al proveedor elegido. Límite gratis de Google: cupo diario por proyecto; si se agota, espera o vuelve mañana.</p>
     <div class="row" style="margin-top:10px"><button class="btn" id="sv">Guardar</button><button class="btn sec" id="tk">Probar key</button></div>
   </div>
   <div class="card"><h3>Previsualización fotorrealista (opcional)</h3>
-    <p class="small mut">Claude analiza pero no genera imágenes. Para verte con un corte de pelo o un outfit puesto se usa un modelo de imagen de <a target="_blank" rel="noopener" href="https://fal.ai/dashboard/keys">fal.ai</a> (pago por uso, ~US$0,04–0,15 por imagen).</p>
+    <p class="small mut">La IA de texto analiza pero no genera imágenes, y los modelos de imagen de Google no tienen plan gratis. Para verte con un corte de pelo o un outfit puesto se usa un modelo de imagen de <a target="_blank" rel="noopener" href="https://fal.ai/dashboard/keys">fal.ai</a> (pago por uso, ~US$0,04–0,15 por imagen).</p>
     <label>API key de fal.ai</label><input id="fk" type="password" value="${esc(s.falKey)}" placeholder="opcional">
     <label>Modelo de edición</label><input id="fm" value="${esc(s.falEditModel)}">
     <button class="btn sec" id="sv2" style="margin-top:10px">Guardar</button>
@@ -514,11 +524,13 @@ async function ajustes() {
   <div class="card small mut"><h3 style="color:var(--tx)">Acerca de</h3>
     Versión ${esc(__APP_VERSION__)} · Se actualiza sola: cada vez que hay una versión nueva publicada, el APK y Chrome la cargan automáticamente.<br>
     <b>Automejora:</b> la app aprende de tus calificaciones ★, comentarios y lo que usas, y lo aplica en cada recomendación.<br>
-    <b>Privacidad:</b> el escaneo de pose, silueta y rostro corre en tu dispositivo. A Claude se envían las fotos solo cuando pides un análisis.<br>
+    <b>Privacidad:</b> el escaneo de pose, silueta y rostro corre en tu dispositivo. Al proveedor de IA se envían las fotos solo cuando pides un análisis.<br>
     <button class="btn sm sec" id="upd" style="margin-top:8px">Buscar actualización</button>
   </div>`;
-  $("#sv").onclick = () => { saveSettings({ apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim() }); toast("Guardado"); };
-  $("#tk").onclick = async () => { saveSettings({ apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value }); await guard(null, "", async () => { await AI.testKey(); toast("✅ La API key funciona"); }); };
+  const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim() });
+  $("#pv").onchange = () => { const g = $<HTMLSelectElement>("#pv").value === "gemini"; $("#pgem").style.display = g ? "block" : "none"; $("#pcl").style.display = g ? "none" : "block"; };
+  $("#sv").onclick = () => { readAI(); toast("Guardado"); };
+  $("#tk").onclick = async () => { readAI(); await guard(null, "", async () => { await AI.testKey(); toast("✅ La API key funciona"); }); };
   $("#sv2").onclick = () => { saveSettings({ falKey: $<HTMLInputElement>("#fk").value.trim(), falEditModel: $<HTMLInputElement>("#fm").value.trim() }); toast("Guardado"); };
   $("#sv3").onclick = () => { saveSettings({ sbUrl: $<HTMLInputElement>("#su").value.trim(), sbKey: $<HTMLInputElement>("#sk").value.trim() }); resetClient(); startSync(); ajustes(); };
   const auth = async (create: boolean) => guard(null, "", async () => {

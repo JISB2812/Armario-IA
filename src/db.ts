@@ -104,6 +104,9 @@ export async function purge(store: StoreName, id: string) {
 
 // Settings live in localStorage (per device, never synced: API keys stay local)
 export type Settings = {
+  provider: "gemini" | "claude";
+  geminiKey: string;
+  geminiModel: string;
   apiKey: string;
   model: string;
   falKey: string;
@@ -114,6 +117,9 @@ export type Settings = {
   city: string;
 };
 const DEF: Settings = {
+  provider: "gemini",
+  geminiKey: "",
+  geminiModel: "gemini-3.8-flash",
   apiKey: "",
   model: "claude-opus-5-5",
   falKey: "",

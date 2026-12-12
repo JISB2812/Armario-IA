@@ -4,17 +4,34 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { settings, all, getRec, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 
-function client() {
+export const GEMINI_MODELS: [string, string][] = [
+  ["gemini-3.8-flash", "Gemini 3.8 Flash (gratis, recomendado)"],
+  ["gemini-4-hydrogen", "Gemini 4 Hydrogen (gratis, más nuevo)"],
+  ["gemini-3.6-flash", "Gemini 3.6 Flash (gratis)"],
+  ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (gratis, más rápido y liviano)"],
+];
+const GEMINI_FALLBACK = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+
+export const hasKey = () => {
+  const s = settings();
+  return s.provider === "claude" ? !!s.apiKey : !!s.geminiKey;
+};
+
+function claudeClient() {
   const s = settings();
   if (!s.apiKey) throw new Error("Falta tu API key de Anthropic. Ve a Ajustes.");
   return new Anthropic({ apiKey: s.apiKey, dangerouslyAllowBrowser: true, maxRetries: 2, timeout: 180_000 });
 }
 
 type Img = { url: string; w?: number; h?: number };
-const imgBlock = (dataUrl: string) => {
+const parseData = (dataUrl: string) => {
   const m = /^data:(image\/[a-z]+);base64,(.*)$/.exec(dataUrl);
   if (!m) throw new Error("Imagen inválida");
-  return { type: "image" as const, source: { type: "base64" as const, media_type: m[1] as "image/jpeg", data: m[2] } };
+  return { mime: m[1], data: m[2] };
+};
+const imgBlock = (dataUrl: string) => {
+  const { mime, data } = parseData(dataUrl);
+  return { type: "image" as const, source: { type: "base64" as const, media_type: mime as "image/jpeg", data } };
 };
 
 const SYSTEM = `Eres "Armario IA", estilista personal experto, asesor de imagen y barbero/peluquero profesional.
@@ -22,14 +39,70 @@ Respondes SIEMPRE en español neutro de Chile, con tono directo y concreto.
 Principios: honestidad (si la foto no permite concluir algo, dilo), recomendaciones realistas y usables, explica el porqué en términos de proporciones, color, ocasión y clima.
 Nunca hagas comentarios hirientes sobre el cuerpo; enfócate en lo que favorece.`;
 
+class ApiError extends Error { status?: number }
+async function askGemini<T extends z.ZodType>(schema: T, content: any[], system: string): Promise<z.infer<T>> {
+  const s = settings();
+  if (!s.geminiKey) throw new Error("Falta tu API key gratuita de Google. Ve a Ajustes.");
+  const parts = content.map((c) => (c.type === "image" ? { inlineData: { mime_type: c.source.media_type, data: c.source.data } } : { text: c.text }));
+  const js: any = z.toJSONSchema(schema as any);
+  delete js.$schema;
+  const clean = (o: any) => { if (o && typeof o === "object") { for (const k of ["minimum", "maximum"]) if (Math.abs(o[k]) >= Number.MAX_SAFE_INTEGER) delete o[k]; Object.values(o).forEach(clean); } };
+  clean(js);
+  const models = [s.geminiModel, ...GEMINI_FALLBACK].filter((m, i, a) => m && a.indexOf(m) === i);
+  let last: ApiError | undefined;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": s.geminiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts }],
+          generationConfig: { responseMimeType: "application/json", responseJsonSchema: js, temperature: 0.8 },
+        }),
+      });
+      if (res.ok) {
+        const j = await res.json();
+        const cand = j.candidates?.[0];
+        const txt = cand?.content?.parts?.map((p: any) => p.text || "").join("") || "";
+        if (!txt) {
+          if (j.promptFeedback?.blockReason || cand?.finishReason === "SAFETY") throw new Error("Google bloqueó esta imagen/solicitud por sus filtros de seguridad. Prueba con otra foto.");
+          last = Object.assign(new ApiError("Respuesta vacía de Gemini"), { status: 500 });
+          continue;
+        }
+        try {
+          return schema.parse(JSON.parse(txt));
+        } catch (e) {
+          last = Object.assign(new ApiError("Respuesta de la IA no válida, reintenta."), { status: 500 });
+          console.warn(e, txt.slice(0, 300));
+          continue;
+        }
+      }
+      const body = await res.text();
+      const err = Object.assign(new ApiError(`Gemini ${res.status}: ${body.slice(0, 200)}`), { status: res.status });
+      last = err;
+      if (res.status === 400 && /API key/i.test(body)) throw Object.assign(new ApiError("API key de Google inválida. Revísala en Ajustes."), { status: 401 });
+      if (res.status === 401 || res.status === 403) throw Object.assign(new ApiError("API key de Google inválida o sin permiso. Revísala en Ajustes."), { status: 401 });
+      if (res.status === 429) { await new Promise((r) => setTimeout(r, 1500)); break; } // try next model (separate quota)
+      if (res.status === 404) break;
+      if (res.status >= 500) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      throw err;
+    }
+  }
+  if (last?.status === 429) throw Object.assign(new ApiError("Se agotó la cuota gratuita de Google por ahora. Espera unos minutos (o hasta mañana) e intenta de nuevo."), { status: 429 });
+  throw last || new Error("No se pudo contactar a Gemini");
+}
+
 async function ask<T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = ""): Promise<z.infer<T>> {
   const s = settings();
-  const res = await client().beta.messages.parse({
+  const system = SYSTEM + (extraSystem ? "\n\n" + extraSystem : "");
+  if (s.provider !== "claude") return askGemini(schema, content, system);
+  const res = await claudeClient().beta.messages.parse({
     model: s.model || "claude-opus-5-5",
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    system: SYSTEM + (extraSystem ? "\n\n" + extraSystem : ""),
+    system,
     messages: [{ role: "user", content }],
     output_config: { effort, format: betaZodOutputFormat(schema) },
   } as any);
@@ -82,10 +155,15 @@ const ItemSchema = z.object({
   box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).describe("bounding box en píxeles de la imagen"),
 });
 export async function detectItems(img: Img) {
+  const gem = settings().provider !== "claude";
+  const boxTxt = gem
+    ? "su bounding box en coordenadas NORMALIZADAS de 0 a 1000 relativas al ancho y alto de la imagen (x,y = esquina superior izquierda; w,h = ancho y alto)"
+    : `su bounding box en píxeles absolutos de esta imagen de ${img.w}x${img.h} px (x,y = esquina superior izquierda)`;
   const r = await ask(z.object({ items: z.array(ItemSchema) }), [
     imgBlock(img.url),
-    { type: "text", text: `Imagen de ${img.w}x${img.h} px. Identifica CADA prenda, calzado o accesorio visible (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da su bounding box en píxeles absolutos de esta imagen (x,y = esquina superior izquierda). Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
+    { type: "text", text: `Identifica CADA prenda, calzado o accesorio visible (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
   ], "medium");
+  if (gem && img.w && img.h) r.items.forEach((i) => { i.box = { x: (i.box.x / 1000) * img.w!, y: (i.box.y / 1000) * img.h!, w: (i.box.w / 1000) * img.w!, h: (i.box.h / 1000) * img.h! }; });
   return r.items;
 }
 
@@ -207,6 +285,8 @@ export async function learnTaste() {
 }
 
 export async function testKey() {
-  const r = await client().messages.create({ model: settings().model || "claude-opus-5-5", max_tokens: 64, output_config: { effort: "low" }, messages: [{ role: "user", content: "Responde solo: OK" }] } as any);
-  return r.content.find((b: any) => b.type === "text") ? "ok" : "ok";
+  const s = settings();
+  if (s.provider !== "claude") { await askGemini(z.object({ ok: z.boolean() }), [{ type: "text", text: "Responde con ok=true" }], SYSTEM); return "ok"; }
+  await claudeClient().messages.create({ model: s.model || "claude-opus-5-5", max_tokens: 64, output_config: { effort: "low" }, messages: [{ role: "user", content: "Responde solo: OK" }] } as any);
+  return "ok";
 }

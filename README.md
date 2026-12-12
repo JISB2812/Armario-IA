@@ -8,6 +8,6 @@ Armario digital + estilista personal con IA (Claude). PWA instalable en Chrome y
 - **Pelo**: forma de rostro + cortes recomendados + instrucciones para el barbero. Previsualización fotorrealista opcional (fal.ai).
 - **Sync** APK ↔ Chrome con tu propio Supabase (SQL en Ajustes).
 
-La API key de Anthropic la ingresa el usuario en Ajustes (se guarda solo en su dispositivo).
+IA por defecto: Google Gemini (plan gratuito, key en aistudio.google.com/apikey); opcional Claude. Las keys las ingresa el usuario en Ajustes y se guardan solo en su dispositivo.
 
 Desarrollo: `npm i && npm run dev`. Build: `npm run build`. CI (`.github/workflows/build.yml`) publica la web en GitHub Pages y el APK en Releases (`latest`).
