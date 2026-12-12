@@ -3,7 +3,7 @@
   "appName": "Armario IA",
   "webDir": "dist",
   "server": {
-    "url": "https://jisb2812.github.io/armario-ia/",
+    "url": "https://jisb2812.github.io/Armario-IA/",
     "errorPath": "offline.html",
     "androidScheme": "https"
   },
