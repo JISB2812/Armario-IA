@@ -1,4 +1,5 @@
-import { createStore, get, set, del, entries } from "idb-keyval";
+import { createStore, get, set, del, entries, clear } from "idb-keyval";
+import { validateBackup } from "./util";
 
 export type Rec = { id: string; updatedAt: number; deleted?: boolean };
 
@@ -146,7 +147,7 @@ export async function exportAll() {
   return { app: "armario-ia", version: 1, exportedAt: Date.now(), data: out };
 }
 export async function importAll(json: any) {
-  if (json?.app !== "armario-ia") throw new Error("Archivo no válido");
+  validateBackup(json, STORE_NAMES);
   let n = 0;
   for (const s of STORE_NAMES) {
     for (const r of (json.data?.[s] || []) as Rec[]) {
@@ -159,4 +160,13 @@ export async function importAll(json: any) {
     emit(s);
   }
   return n;
+}
+
+/** Borra todo lo guardado localmente (privacidad). Las filas ya sincronizadas en tu Supabase no se tocan. */
+export async function wipeAll() {
+  for (const s of STORE_NAMES) await clear(stores[s]);
+}
+/** Pide al navegador no desalojar los datos (fotos) bajo presión de espacio. */
+export async function requestPersistence() {
+  try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
 }

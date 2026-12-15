@@ -4,6 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#111318" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https: data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+<meta name="referrer" content="no-referrer" />
 <link rel="manifest" href="./manifest.webmanifest" />
 <link rel="icon" href="./icons/icon-192.png" />
 <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -11,14 +13,14 @@
 </head>
 <body>
 <header id="topbar"><span class="brand">Armario<b>IA</b></span><span><span id="syncState" class="pill"></span> <a href="#/ajustes" id="gear" aria-label="Ajustes">⚙</a></span></header>
-<main id="app"></main>
-<nav id="tabs">
+<main id="app" tabindex="-1"></main>
+<nav id="tabs" aria-label="Principal">
   <a href="#/inicio" data-t="inicio"><i>⌂</i>Inicio</a>
   <a href="#/armario" data-t="armario"><i>▦</i>Armario</a>
   <a href="#/outfits" data-t="outfits"><i>✦</i>Outfits</a>
   <a href="#/cuerpo" data-t="cuerpo" data-alt="pelo"><i>◎</i>Yo</a>
 </nav>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="./src/main.ts"></script>
 </body>
 </html>

@@ -1,22 +1,37 @@
 import "./styles.css";
-import { all, put, getRec, remove, uid, settings, saveSettings, exportAll, importAll, onChange, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
+import { all, put, getRec, remove, uid, settings, saveSettings, exportAll, importAll, wipeAll, requestPersistence, onChange, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 import * as AI from "./ai";
-import { fileToImage, crop, scanBody, scanFace, sampleColors } from "./vision";
+import { esc, validateBackup, friendlyError, weatherDesc, cacheGet, cacheSet, formatBytes } from "./util";
+// MediaPipe (pesado) se carga solo cuando se usa
+type V = typeof import("./vision");
+const vis = () => import("./vision");
+const fileToImage = async (...a: Parameters<V["fileToImage"]>) => (await vis()).fileToImage(...a);
+const crop = async (...a: Parameters<V["crop"]>) => (await vis()).crop(...a);
+const scanBody = async (...a: Parameters<V["scanBody"]>) => (await vis()).scanBody(...a);
+const scanFace = async (...a: Parameters<V["scanFace"]>) => (await vis()).scanFace(...a);
+const sampleColors = async (...a: Parameters<V["sampleColors"]>) => (await vis()).sampleColors(...a);
 import { previewHair, tryOnOutfit } from "./gen";
 import { SETUP_SQL, signIn, signOut, syncNow, session, startAutoSync, onSyncState, resetClient } from "./sync";
 
 declare const __APP_VERSION__: string;
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
 const $$ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => [...r.querySelectorAll(s)] as T[];
-const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const app = $("#app");
 
-function toast(msg: string, ms = 2600) {
+const buzz = (ms = 12) => { try { navigator.vibrate?.(ms); } catch {} };
+function toast(msg: string, ms = 2600, action?: { label: string; fn: () => void }) {
   const t = $("#toast");
   t.textContent = msg;
+  if (action) {
+    const b = document.createElement("button");
+    b.textContent = action.label; b.className = "tact";
+    b.onclick = () => { t.classList.remove("on"); action.fn(); };
+    t.append(" ", b);
+  }
+  t.classList.toggle("act", !!action);
   t.classList.add("on");
   clearTimeout((t as any)._t);
-  (t as any)._t = setTimeout(() => t.classList.remove("on"), ms);
+  (t as any)._t = setTimeout(() => t.classList.remove("on"), action ? Math.max(ms, 6000) : ms);
 }
 const loading = (msg: string) => `<div class="load"><div class="spin"></div>${esc(msg)}</div>`;
 async function guard<T>(el: HTMLElement | null, msg: string, fn: () => Promise<T>): Promise<T | undefined> {
@@ -26,7 +41,7 @@ async function guard<T>(el: HTMLElement | null, msg: string, fn: () => Promise<T
     return await fn();
   } catch (e: any) {
     console.error(e);
-    const m = e?.status === 401 ? e.message?.includes("Google") ? e.message : "API key inválida. Revísala en Ajustes." : e?.status === 429 ? e.message?.includes("cuota") ? e.message : "Límite de uso de la API alcanzado, espera un momento." : e?.message || String(e);
+    const m = friendlyError(e, navigator.onLine);
     if (el) el.innerHTML = `<div class="card warn">⚠️ ${esc(m)}</div>`;
     else toast("⚠️ " + m, 4500);
     void prev;
@@ -47,7 +62,12 @@ function pickFiles(opts: { multiple?: boolean; capture?: boolean } = {}): Promis
 function modal(html: string) {
   const m = document.createElement("div");
   m.className = "modal";
+  m.setAttribute("role", "dialog");
+  m.setAttribute("aria-modal", "true");
   m.innerHTML = `<div>${html}</div>`;
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") m.remove(); };
+  document.addEventListener("keydown", onKey);
+  new MutationObserver(() => { if (!m.isConnected) document.removeEventListener("keydown", onKey); }).observe(document.body, { childList: true });
   m.addEventListener("click", (e) => { if (e.target === m) m.remove(); });
   document.body.appendChild(m);
   return m;
@@ -60,9 +80,10 @@ const seg = (cur: string) => `<div class="seg"><a href="#/cuerpo" class="${cur =
 const routes: Record<string, () => Promise<void>> = { inicio, cuerpo, armario, outfits, pelo, ajustes };
 async function render() {
   const r = (location.hash.replace(/^#\//, "").split("/")[0] || "inicio") as keyof typeof routes;
-  $$("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.t === r || a.dataset.alt === r));
+  $$("#tabs a").forEach((a) => { const on = a.dataset.t === r || a.dataset.alt === r; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
   window.scrollTo(0, 0);
   await (routes[r] || inicio)();
+  app.classList.remove("enter"); void app.offsetWidth; app.classList.add("enter");
 }
 window.addEventListener("hashchange", render);
 window.addEventListener("armario-synced", () => { if (!document.querySelector(".modal")) render(); });
@@ -111,6 +132,17 @@ async function inicio() {
 
 // ======================= WEATHER =======================
 async function weather(): Promise<string> {
+  const hit = cacheGet(localStorage.getItem("armario-weather"), 30 * 60_000);
+  if (hit) return hit;
+  try {
+    const w = await weatherLive();
+    if (w) localStorage.setItem("armario-weather", cacheSet(w));
+    return w;
+  } catch (e) {
+    return cacheGet(localStorage.getItem("armario-weather"), 6 * 3600_000) || ""; // sin red: último clima conocido
+  }
+}
+async function weatherLive(): Promise<string> {
   let lat: number, lon: number, place = "";
   try {
     const p = await new Promise<GeolocationPosition>((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000, maximumAge: 3600_000 }));
@@ -125,7 +157,7 @@ async function weather(): Promise<string> {
   const d = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1`)).json();
   const c = d.current, dy = d.daily;
   const code = c.weather_code;
-  const desc = code === 0 ? "despejado" : code < 4 ? "parcialmente nublado" : code < 50 ? "neblina" : code < 70 ? "lluvia" : code < 80 ? "nieve" : code < 90 ? "chubascos" : "tormenta";
+  const desc = weatherDesc(code);
   return `${place ? place + ": " : ""}${Math.round(c.temperature_2m)}°C ahora (sensación ${Math.round(c.apparent_temperature)}°C), ${desc}, viento ${Math.round(c.wind_speed_10m)} km/h; hoy mín ${Math.round(dy.temperature_2m_min[0])}° / máx ${Math.round(dy.temperature_2m_max[0])}°, prob. lluvia ${dy.precipitation_probability_max[0]}%`;
 }
 
@@ -231,7 +263,8 @@ async function armario() {
       d.onclick = () => itemModal(i);
       g.appendChild(d);
     });
-    if (!items.length) g.innerHTML = `<p class="mut">Tu armario está vacío. Escanea tu ropa para empezar.</p>`;
+    if (!items.length) g.innerHTML = `<div class="card empty" style="grid-column:1/-1"><div class="big">👕</div><p><b>Tu armario está vacío</b></p><p class="small mut">Toca «＋ Agregar ropa» y fotografía varias prendas juntas: la IA las separa y cataloga.</p></div>`;
+    else if (!g.children.length) g.innerHTML = `<p class="mut" style="grid-column:1/-1">Sin resultados. Prueba otra búsqueda o categoría.</p>`;
   };
   $$(".chip[data-c]").forEach((c) => (c.onclick = () => { catFilter = c.dataset.c!; armario(); }));
   $("#q").oninput = draw;
@@ -299,9 +332,13 @@ function itemModal(i: Item) {
     Object.assign(i, { name: $<HTMLInputElement>("#n", m).value, category: $<HTMLSelectElement>("#c", m).value, formality: Number($<HTMLInputElement>("#f", m).value) || i.formality, notes: $<HTMLTextAreaElement>("#no", m).value });
     await put("items", i); m.remove(); armario();
   };
-  $("#fav", m).onclick = async () => { i.favorite = !i.favorite; await put("items", i); $("#fav", m).textContent = i.favorite ? "★ Favorita" : "☆ Favorita"; };
+  $("#fav", m).onclick = async () => { i.favorite = !i.favorite; buzz(); await put("items", i); $("#fav", m).textContent = i.favorite ? "★ Favorita" : "☆ Favorita"; };
   $("#worn", m).onclick = async () => { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); toast("Registrado"); };
-  $("#del", m).onclick = async () => { if (confirm("¿Eliminar esta prenda?")) { await remove("items", i.id); m.remove(); armario(); } };
+  $("#del", m).onclick = async () => {
+    const snap = { ...i };
+    await remove("items", i.id); m.remove(); armario(); buzz(20);
+    toast("Prenda eliminada", 6000, { label: "Deshacer", fn: async () => { await put("items", snap as Item); armario(); } });
+  };
   $("#mk", m).onclick = () => { m.remove(); pendingMust = i; location.hash = "#/outfits"; };
 }
 
@@ -332,7 +369,7 @@ function outfitCard(o: Outfit, map: Map<string, Item>) {
     <button class="btn sm bad" data-a="del">✕</button>
   </div><div class="tryOut"></div>`;
   $$(".stars button", d).forEach((b) => (b.onclick = async () => {
-    o.rating = Number(b.dataset.s);
+    o.rating = Number(b.dataset.s); buzz(); b.classList.add("pop");
     o.saved = o.saved || o.rating >= 4;
     await put("outfits", o);
     $$(".stars button", d).forEach((x) => x.classList.toggle("on", Number(x.dataset.s) <= o.rating!));
@@ -342,13 +379,17 @@ function outfitCard(o: Outfit, map: Map<string, Item>) {
   d.addEventListener("click", async (e) => {
     const a = (e.target as HTMLElement).dataset?.a;
     if (!a) return;
-    if (a === "save") { o.saved = !o.saved; await put("outfits", o); (e.target as HTMLElement).textContent = o.saved ? "✓ Guardado" : "Guardar"; }
+    if (a === "save") { buzz(); o.saved = !o.saved; await put("outfits", o); (e.target as HTMLElement).textContent = o.saved ? "✓ Guardado" : "Guardar"; }
     if (a === "worn") {
       o.worn = [...(o.worn || []), Date.now()]; o.saved = true; await put("outfits", o);
       for (const i of its) { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); }
       toast("Registrado en tu historial"); maybeLearn();
     }
-    if (a === "del") { await remove("outfits", o.id); d.remove(); }
+    if (a === "del") {
+      const snap = { ...o };
+      await remove("outfits", o.id); d.remove(); buzz(20);
+      toast("Outfit eliminado", 6000, { label: "Deshacer", fn: async () => { await put("outfits", snap as Outfit); render(); } });
+    }
     if (a === "try") {
       const body = await getRec<Body>("profile", "body");
       if (!body?.front) return toast("Primero escanea tu cuerpo (foto frontal).");
@@ -405,7 +446,7 @@ async function outfits() {
     });
   } else if (outTab === "guardados") {
     const outs = (await all<Outfit>("outfits")).filter((o) => o.saved || o.worn?.length);
-    pane.innerHTML = outs.length ? "" : `<p class="mut">Aún no guardas outfits. Califícalos con ★ para que la IA aprenda tus gustos.</p>`;
+    pane.innerHTML = outs.length ? "" : `<div class="card empty"><div class="big">✦</div><p><b>Aún no guardas outfits</b></p><p class="small mut">Crea uno en «Crear» y califícalo con ★: la IA aprende tus gustos.</p></div>`;
     outs.forEach((o) => pane.appendChild(outfitCard(o, map)));
   } else {
     pane.innerHTML = `<div class="card"><label>Enfoque (opcional)</label><input id="fx" placeholder="ej: verme más profesional, look para verano, renovar sin gastar mucho">
@@ -488,6 +529,7 @@ async function pelo() {
 async function ajustes() {
   const s = settings();
   const ses = await session().catch(() => null);
+  const lastBackup = localStorage.getItem("armario-backup") ? new Date(Number(localStorage.getItem("armario-backup"))).toLocaleDateString("es") : "";
   app.innerHTML = `<h1>Ajustes</h1>
   <div class="card"><h3>Motor de IA</h3>
     <label>Proveedor</label><select id="pv"><option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — GRATIS (recomendado)</option><option value="claude" ${s.provider === "claude" ? "selected" : ""}>Anthropic Claude — de pago</option></select>
@@ -520,12 +562,14 @@ async function ajustes() {
     <button class="btn sec" id="sv3" style="margin-top:10px">Guardar conexión</button>
     <div id="acct" style="margin-top:12px">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div>` : s.sbUrl ? `<label>Correo</label><input id="em" type="email"><label>Contraseña</label><input id="pw" type="password"><div class="row" style="margin-top:10px"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div>` : ""}</div>
   </div>
-  <div class="card"><h3>Respaldo</h3><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div></div></details>
+  <div class="card"><h3>Respaldo</h3><p class="small mut">Tus fotos y datos viven solo en este dispositivo. Haz un respaldo de vez en cuando.${lastBackup ? ` Último respaldo: ${esc(lastBackup)}.` : " Aún no has hecho uno."}</p><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div><p class="small mut" id="stor"></p></div>
+  <div class="card"><h3>Privacidad y datos</h3><p class="small mut">Las API keys nunca se incluyen en el respaldo ni se sincronizan. Puedes borrar todo lo guardado en este dispositivo (prendas, outfits, fotos y ajustes).</p><button class="btn bad sm" id="wipe">🗑 Borrar todos mis datos</button></div></details>
   <div class="card small mut"><h3 style="color:var(--tx)">Acerca de</h3>
     Versión ${esc(__APP_VERSION__)} · Se actualiza sola: cada vez que hay una versión nueva publicada, el APK y Chrome la cargan automáticamente.<br>
     <b>Automejora:</b> la app aprende de tus calificaciones ★, comentarios y lo que usas, y lo aplica en cada recomendación.<br>
     <b>Privacidad:</b> el escaneo de pose, silueta y rostro corre en tu dispositivo. Al proveedor de IA se envían las fotos solo cuando pides un análisis.<br>
-    <button class="btn sm sec" id="upd" style="margin-top:8px">Buscar actualización</button>
+    <b>Novedades:</b> deshacer al eliminar, tema claro automático, clima en caché, respaldo validado, mejor accesibilidad.<br>
+    <div class="row" style="margin-top:8px"><button class="btn sm sec" id="upd">Buscar actualización</button><a class="btn sm sec" target="_blank" rel="noopener" href="https://github.com/jisb2812/armario-ia/issues/new?title=${encodeURIComponent("Sugerencia: ")}&body=${encodeURIComponent("Versión: " + __APP_VERSION__ + "\n\n¿Qué te gustaría mejorar?\n")}">💬 Enviar sugerencia</a></div>
   </div>`;
   const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim() });
   $("#pv").onchange = () => { const g = $<HTMLSelectElement>("#pv").value === "gemini"; $("#pgem").style.display = g ? "block" : "none"; $("#pcl").style.display = g ? "none" : "block"; };
@@ -546,7 +590,15 @@ async function ajustes() {
     const blob = new Blob([JSON.stringify(await exportAll())], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = `armario-ia-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    localStorage.setItem("armario-backup", String(Date.now())); toast("Respaldo descargado");
   };
+  $("#wipe").onclick = async () => {
+    if (!confirm("Se borrarán TODAS tus prendas, outfits, fotos y ajustes de este dispositivo. ¿Continuar?")) return;
+    if (!confirm("Última confirmación: esta acción no se puede deshacer. ¿Borrar todo?")) return;
+    await wipeAll(); localStorage.clear(); toast("Datos borrados"); location.hash = "#/inicio"; setTimeout(() => location.reload(), 600);
+  };
+  navigator.storage?.estimate?.().then((e) => { const el = $("#stor"); if (el && e.usage != null) el.textContent = `Espacio usado: ${formatBytes(e.usage)}${e.quota ? ` de ${formatBytes(e.quota)}` : ""}`; });
   $("#im").onclick = () => {
     const i = document.createElement("input"); i.type = "file"; i.accept = "application/json";
     i.onchange = async () => { const f = i.files?.[0]; if (f) await guard(null, "", async () => toast(`${await importAll(JSON.parse(await f.text()))} registros importados`)); };
@@ -567,6 +619,7 @@ function startSync() {
 }
 startSync();
 onChange(() => {});
+requestPersistence();
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("./sw.js").then((reg) => {

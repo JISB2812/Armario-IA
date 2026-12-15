@@ -60,3 +60,26 @@ img.res{width:100%;border-radius:12px;display:block}
 details.more{margin:10px 0}details.more>summary{cursor:pointer;color:var(--acc);font-size:14px;padding:6px 0}
 .fab{position:fixed;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:6;box-shadow:0 4px 14px #0008;border-radius:99px;padding:14px 20px}
 .seg{display:flex;gap:6px;margin:0 0 10px}.seg a{flex:1;text-align:center;padding:10px;border-radius:12px;background:var(--card2);color:var(--mut);text-decoration:none;border:1px solid var(--line)}.seg a.on{background:var(--acc);color:#1a1408;font-weight:650}
+
+/* --- v1.1: accesibilidad, animaciones, tema claro --- */
+:focus-visible{outline:2px solid var(--acc2);outline-offset:2px;border-radius:8px}
+#app.enter{animation:vin .22s ease-out}
+@keyframes vin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#toast{transform:translate(-50%,12px)}#toast.on{transform:translate(-50%,0)}
+#toast.act{pointer-events:auto}
+#toast .tact{background:none;border:0;color:var(--acc2);font:inherit;font-weight:700;text-decoration:underline;padding:4px 6px;cursor:pointer}
+.btn,.item,.chip,#tabs a{transition:transform .12s ease,background-color .2s,opacity .2s}
+.btn:active,.item:active,.chip:active{transform:scale(.96)}
+.stars button{transition:transform .15s,color .15s}.stars button.pop{animation:pop .3s}
+@keyframes pop{50%{transform:scale(1.5)}}
+.modal>div{animation:up .22s ease-out}
+@keyframes up{from{transform:translateY(30px);opacity:.6}to{transform:none;opacity:1}}
+.empty{text-align:center}.empty .big{font-size:38px;line-height:1.2}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+@media (prefers-color-scheme:light){
+  :root{--bg:#f6f4ef;--card:#fff;--card2:#efece5;--line:#ddd8cc;--tx:#1d1b17;--mut:#6a665c;--acc:#9a7421;--acc2:#6f520f;--ok:#2f8a5e;--bad:#c0392b}
+  #topbar{background:rgba(246,244,239,.92)}#tabs{background:#fff}
+  .btn{color:#fff}.chip.on,.seg a.on{color:#fff}
+  .hero{background:linear-gradient(135deg,#f1e7cf,#fff);border-color:#e2d2a8}.warn{background:#fbf3df;border-color:#e2d2a8}
+  #toast{background:#000d}.btn.sec,.btn.bad{color:inherit}.btn.bad{color:var(--bad);border-color:#e3b3ad}
+}

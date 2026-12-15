@@ -1,7 +1,9 @@
 // Service worker: network-first for pages (auto-update on every open), cache-first for hashed assets and ML models.
-const CACHE = "armario-v1";
+const CACHE = "armario-v2";
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (e) =>
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()))
+);
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
