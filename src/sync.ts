@@ -94,9 +94,14 @@ export async function syncNow(): Promise<string> {
   }
 }
 
+let fails = 0;
+const trySync = () => syncNow().then(() => { fails = 0; }).catch(() => { fails++; });
 export function startAutoSync() {
-  onChange(() => { clearTimeout(timer); timer = setTimeout(() => syncNow().catch(() => {}), 2500); });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow().catch(() => {}); });
-  setInterval(() => syncNow().catch(() => {}), 60_000);
-  syncNow().catch(() => {});
+  // Los cambios hechos sin conexión quedan pendientes (se envía todo lo posterior al último sync) y se reintentan al volver la red.
+  window.addEventListener("online", () => { fails = 0; trySync(); });
+  onChange(() => { clearTimeout(timer); timer = setTimeout(trySync, 2500); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") trySync(); });
+  let tick = 0;
+  setInterval(() => { if (navigator.onLine && ++tick >= Math.min(2 ** fails, 30)) { tick = 0; trySync(); } }, 60_000); // backoff exponencial tras fallos
+  trySync();
 }

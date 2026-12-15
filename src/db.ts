@@ -5,6 +5,8 @@ export type Rec = { id: string; updatedAt: number; deleted?: boolean };
 
 export type Item = Rec & {
   img: string; // dataURL jpeg
+  thumb?: string; // miniatura local (se regenera por dispositivo)
+  thumbOf?: number; // largo de img del que se generó
   name: string;
   category: string; // top, bottom, outerwear, dress, shoes, accessory, bag, other
   subcategory: string;

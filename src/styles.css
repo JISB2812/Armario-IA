@@ -83,3 +83,6 @@ details.more{margin:10px 0}details.more>summary{cursor:pointer;color:var(--acc);
   .hero{background:linear-gradient(135deg,#f1e7cf,#fff);border-color:#e2d2a8}.warn{background:#fbf3df;border-color:#e2d2a8}
   #toast{background:#000d}.btn.sec,.btn.bad{color:inherit}.btn.bad{color:var(--bad);border-color:#e3b3ad}
 }
+#tabs a i svg,#gear svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.skel{display:grid;gap:8px;margin-top:10px}.skel i{display:block;height:46px;border-radius:12px;background:linear-gradient(90deg,var(--card) 25%,var(--card2) 50%,var(--card) 75%);background-size:200% 100%;animation:sh 1.2s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}

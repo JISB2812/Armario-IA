@@ -18,6 +18,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e -- --trace off
       - name: Auditoría de dependencias (informativa)
         run: npm audit --omit=dev --audit-level=high
         continue-on-error: true

@@ -4,3 +4,5 @@ android/app/build
 android/.gradle
 *.keystore
 *.keystore
+test-results
+playwright-report

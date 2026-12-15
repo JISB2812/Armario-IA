@@ -13,6 +13,7 @@ IA por defecto: Google Gemini (plan gratuito, key en aistudio.google.com/apikey)
 Desarrollo: `npm i && npm run dev`. Build: `npm run build`. CI (`.github/workflows/build.yml`) publica la web en GitHub Pages y el APK en Releases (`latest`).
 
 ## Calidad y seguridad
+- `npm run e2e` (Playwright, flujos de UI; en local define `PW_CHROMIUM` si usas un Chromium propio).
 - `npm test` (Vitest): utilidades puras en `src/util.ts` (validación de respaldos, errores, caché). CI (`ci.yml`) corre tests + build en cada PR.
 - CSP restrictiva en `index.html`; las API keys solo viven en `localStorage` del dispositivo y nunca se exportan ni sincronizan.
 - Dependabot semanal (npm y Actions). Ver `docs/plan-mejoras.pdf` para el plan de 20 mejoras y su estado.

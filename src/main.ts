@@ -1,6 +1,7 @@
 import "./styles.css";
 import { all, put, getRec, remove, uid, settings, saveSettings, exportAll, importAll, wipeAll, requestPersistence, onChange, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 import * as AI from "./ai";
+import { makeThumb, outfitCollage } from "./img";
 import { esc, validateBackup, friendlyError, weatherDesc, cacheGet, cacheSet, formatBytes } from "./util";
 // MediaPipe (pesado) se carga solo cuando se usa
 type V = typeof import("./vision");
@@ -33,7 +34,7 @@ function toast(msg: string, ms = 2600, action?: { label: string; fn: () => void 
   clearTimeout((t as any)._t);
   (t as any)._t = setTimeout(() => t.classList.remove("on"), action ? Math.max(ms, 6000) : ms);
 }
-const loading = (msg: string) => `<div class="load"><div class="spin"></div>${esc(msg)}</div>`;
+const loading = (msg: string) => `<div class="load" role="status"><div class="spin"></div>${esc(msg)}</div><div class="skel" aria-hidden="true"><i></i><i></i></div>`;
 async function guard<T>(el: HTMLElement | null, msg: string, fn: () => Promise<T>): Promise<T | undefined> {
   const prev = el?.innerHTML;
   if (el) el.innerHTML = loading(msg);
@@ -259,7 +260,7 @@ async function armario() {
     items.filter((i) => (catFilter === "all" || i.category === catFilter) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
       const d = document.createElement("div");
       d.className = "item";
-      d.innerHTML = `<img src="${i.img}" loading="lazy"><div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
+      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" alt="${esc(i.name)}"><div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
       d.onclick = () => itemModal(i);
       g.appendChild(d);
     });
@@ -267,6 +268,7 @@ async function armario() {
     else if (!g.children.length) g.innerHTML = `<p class="mut" style="grid-column:1/-1">Sin resultados. Prueba otra búsqueda o categoría.</p>`;
   };
   $$(".chip[data-c]").forEach((c) => (c.onclick = () => { catFilter = c.dataset.c!; armario(); }));
+  backfillThumbs(items).then((n) => { if (n && location.hash.startsWith("#/armario") && !document.querySelector(".modal")) draw(); });
   $("#q").oninput = draw;
   draw();
   const add = async (capture: boolean) => {
@@ -342,6 +344,16 @@ function itemModal(i: Item) {
   $("#mk", m).onclick = () => { m.remove(); pendingMust = i; location.hash = "#/outfits"; };
 }
 
+// Genera miniaturas en segundo plano para prendas sin ellas (no cambia updatedAt: no dispara sync)
+async function backfillThumbs(items: Item[]) {
+  let n = 0;
+  for (const i of items) {
+    if (i.thumb && i.thumbOf === i.img.length) continue;
+    try { i.thumb = await makeThumb(i.img); i.thumbOf = i.img.length; await put("items", i, { silent: true, keepTime: true }); n++; } catch {}
+  }
+  return n;
+}
+
 // ======================= OUTFITS & ESTILOS =======================
 let pendingMust: Item | null = null;
 let outTab: "crear" | "guardados" | "estilos" = "crear";
@@ -365,6 +377,7 @@ function outfitCard(o: Outfit, map: Map<string, Item>) {
   <div class="row" style="margin-top:8px">
     <button class="btn sm ${o.saved ? "sec" : ""}" data-a="save">${o.saved ? "✓ Guardado" : "Guardar"}</button>
     <button class="btn sm sec" data-a="worn">Lo usé hoy</button>
+    <button class="btn sm sec" data-a="share">📤 Compartir</button>
     <button class="btn sm sec" data-a="try">👤 Probármelo</button>
     <button class="btn sm bad" data-a="del">✕</button>
   </div><div class="tryOut"></div>`;
@@ -389,6 +402,14 @@ function outfitCard(o: Outfit, map: Map<string, Item>) {
       const snap = { ...o };
       await remove("outfits", o.id); d.remove(); buzz(20);
       toast("Outfit eliminado", 6000, { label: "Deshacer", fn: async () => { await put("outfits", snap as Outfit); render(); } });
+    }
+    if (a === "share") {
+      await guard(null, "", async () => {
+        const blob = await outfitCollage(o.title, o.occasion, its.map((i) => ({ src: i.thumb || i.img, label: i.name })));
+        const file = new File([blob], "outfit.jpg", { type: "image/jpeg" });
+        if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: o.title, text: o.why }); } catch (e: any) { if (e?.name !== "AbortError") throw e; } }
+        else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = "outfit.jpg"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000); toast("Imagen descargada"); }
+      });
     }
     if (a === "try") {
       const body = await getRec<Body>("profile", "body");
