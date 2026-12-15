@@ -56,10 +56,11 @@ const swatches = (cs: { name: string; hex: string }[] = []) => cs.map((c) => `<s
 const list = (a: string[] = []) => (a.length ? `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
 
 // ======================= ROUTER =======================
+const seg = (cur: string) => `<div class="seg"><a href="#/cuerpo" class="${cur === "cuerpo" ? "on" : ""}">Cuerpo</a><a href="#/pelo" class="${cur === "pelo" ? "on" : ""}">Pelo</a></div>`;
 const routes: Record<string, () => Promise<void>> = { inicio, cuerpo, armario, outfits, pelo, ajustes };
 async function render() {
   const r = (location.hash.replace(/^#\//, "").split("/")[0] || "inicio") as keyof typeof routes;
-  $$("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.t === r));
+  $$("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.t === r || a.dataset.alt === r));
   window.scrollTo(0, 0);
   await (routes[r] || inicio)();
 }
@@ -87,14 +88,11 @@ async function inicio() {
     <button class="btn wide" id="today" style="margin-top:10px">✦ Outfit para hoy</button>
     <div id="todayOut"></div>
   </div>
-  ${todo.length ? `<div class="card"><h3>Para empezar</h3>${steps.map(([ok, t, h]) => `<p>${ok ? "✅" : "⬜"} <a href="${h}">${t}</a></p>`).join("")}</div>` : ""}
+  ${todo.length ? `<div class="card"><h3>Siguiente paso <span class="pill">${steps.length - todo.length}/${steps.length}</span></h3><a class="btn wide sec" href="${todo[0][2]}">${todo[0][1]}</a></div>` : ""}
   <div class="card"><div class="stat">
     <span>Prendas</span><span>${items.length}</span>
     <span>Outfits guardados</span><span>${outs.filter((o) => o.saved).length}</span>
-    <span>Outfits evaluados</span><span>${outs.filter((o) => o.rating).length}</span>
-    <span>Forma corporal</span><span>${esc(body?.analysis?.bodyType || body?.shape || "—")}</span>
-    <span>Rostro</span><span>${esc(face?.analysis?.faceShape || face?.shapeGuess || "—")}</span>
-  </div></div>
+      </div></div>
   ${body?.analysis ? `<div class="card"><h3>Tu paleta</h3>${swatches(body.analysis.palette)}</div>` : ""}
   ${outs.filter((o) => o.saved).length ? `<h2>Guardados recientes</h2><div id="recent"></div>` : ""}`;
   const rec = $("#recent");
@@ -137,8 +135,8 @@ async function cuerpo() {
   const pref = (await getRec<Pref>("profile", "pref")) || ({ id: "pref", updatedAt: 0, summary: "", likes: [], dislikes: [], style: "", budget: "", notes: "" } as Pref);
   let front = b.front, side = b.side;
   app.innerHTML = `
-  <h1>Tu molde corporal</h1>
-  <div class="card warn small">📸 <b>Cómo tomar las fotos:</b> cuerpo entero de cabeza a pies, cámara a la altura del ombligo a ~2,5 m, fondo despejado, buena luz, ropa ajustada, brazos un poco separados del cuerpo (pose en A). La foto lateral (de perfil) mejora mucho los contornos. Las medidas son estimaciones (±3–6 cm), no reemplazan una huincha.</div>
+  ${seg("cuerpo")}<h1>Tu molde corporal</h1>
+  <details class="more"><summary>📸 Cómo tomar las fotos</summary><div class="card warn small"> cuerpo entero de cabeza a pies, cámara a la altura del ombligo a ~2,5 m, fondo despejado, buena luz, ropa ajustada, brazos un poco separados del cuerpo (pose en A). La foto lateral (de perfil) mejora mucho los contornos. Las medidas son estimaciones (±3–6 cm), no reemplazan una huincha.</div></details>
   <div class="card">
     <div class="row"><div style="flex:1"><label>Altura (cm)</label><input id="h" type="number" value="${b.heightCm}"></div>
     <div style="flex:1"><label>Sexo</label><select id="sex">${["hombre", "mujer", "otro"].map((x) => `<option ${b.sex === x ? "selected" : ""}>${x}</option>`).join("")}</select></div></div>
@@ -150,7 +148,7 @@ async function cuerpo() {
     <button class="btn wide" id="scan" style="margin-top:10px">◎ Escanear y crear molde</button>
   </div>
   <div id="res"></div>
-  <h2>Mis preferencias</h2>
+  <details class="more"><summary>Mis preferencias de estilo</summary>
   <div class="card">
     <label>Estilo que te gusta o al que aspiras</label><input id="pStyle" value="${esc(pref.style)}" placeholder="ej: smart casual, minimalista, streetwear">
     <label>Me gusta (separado por comas)</label><input id="pLikes" value="${esc(pref.likes.join(", "))}" placeholder="ej: colores tierra, jeans rectos, zapatillas blancas">
@@ -159,7 +157,7 @@ async function cuerpo() {
     <label>Notas (trabajo, rutina, clima de tu ciudad…)</label><textarea id="pNotes">${esc(pref.notes)}</textarea>
     <button class="btn sec wide" id="pSave" style="margin-top:10px">Guardar preferencias</button>
     ${pref.aiProfile ? `<p class="small mut" style="margin-top:10px"><b>Lo que la IA aprendió de ti:</b> ${esc(pref.aiProfile)}</p>` : ""}
-  </div>`;
+  </div></details>`;
   const thumbs = () => ($("#thumbs").innerHTML = `${front ? `<img src="${front}">` : ""}${side ? `<img src="${side}">` : ""}`);
   $("#pf").onclick = async () => { const [f] = await pickFiles({ capture: true }); if (f) { front = (await fileToImage(f, 1280)).url; thumbs(); $("#pf").textContent = "📷 Foto frontal ✅"; } };
   $("#ps").onclick = async () => { const [f] = await pickFiles({ capture: true }); if (f) { side = (await fileToImage(f, 1280)).url; thumbs(); $("#ps").textContent = "📷 Foto de perfil ✅"; } };
@@ -215,8 +213,9 @@ async function armario() {
   const cats = ["all", ...AI.CATS.filter((c) => items.some((i) => i.category === c))];
   app.innerHTML = `
   <div class="row" style="justify-content:space-between"><h1>Armario <span class="pill">${items.length}</span></h1>
-  <div class="row"><button class="btn sm sec" id="addG">🖼 Galería</button><button class="btn sm" id="addC">📷 Escanear</button></div></div>
-  <p class="small mut">Tip: puedes fotografiar varias prendas juntas (sobre la cama o el suelo); la IA las separa una por una.</p>
+  </div>
+  <p class="small mut">Tip: fotografía varias prendas juntas; la IA las separa.</p>
+  <button class="btn fab" id="addC">＋ Agregar ropa</button>
   <input id="q" placeholder="Buscar: color, tipo, material…" style="margin:6px 0">
   <div>${cats.map((c) => `<span class="chip ${catFilter === c ? "on" : ""}" data-c="${c}">${c === "all" ? "Todo" : AI.CAT_ES[c]}</span>`).join("")}</div>
   <div id="scanOut"></div>
@@ -238,7 +237,7 @@ async function armario() {
   $("#q").oninput = draw;
   draw();
   const add = async (capture: boolean) => {
-    const files = await pickFiles({ multiple: !capture, capture });
+    const files = await pickFiles({ multiple: true });
     if (!files.length) return;
     const out = $("#scanOut");
     let n = 0;
@@ -253,8 +252,7 @@ async function armario() {
     }
     if (n) { toast(`${n} prenda(s) agregada(s)`); armario(); }
   };
-  $("#addC").onclick = () => add(true);
-  $("#addG").onclick = () => add(false);
+  $("#addC").onclick = () => add(false);
 }
 
 async function reviewDetected(src: string, found: Awaited<ReturnType<typeof AI.detectItems>>): Promise<number> {
@@ -323,7 +321,7 @@ function outfitCard(o: Outfit, map: Map<string, Item>) {
   <p class="small mut">${esc(o.occasion)}</p>
   <div class="fit" style="margin:8px 0">${its.map((i) => `<div><img src="${i.img}"><div class="lbl">${esc(i.name)}</div></div>`).join("")}</div>
   ${o.tryOnImg ? `<img class="res" src="${o.tryOnImg}" style="margin:8px 0">` : ""}
-  <p>${esc(o.why)}</p>${list(o.stylingTips)}
+  <p>${esc(o.why)}</p>${o.stylingTips?.length ? `<details class="more"><summary>Tips de estilo</summary>${list(o.stylingTips)}</details>` : ""}
   ${o.missing?.length ? `<p class="small mut">Lo mejoraría: ${esc(o.missing.join(", "))}</p>` : ""}
   <div class="stars" title="Tu nota enseña a la IA">${[1, 2, 3, 4, 5].map((n) => `<button data-s="${n}" class="${(o.rating || 0) >= n ? "on" : ""}">★</button>`).join("")}</div>
   <input class="fb" placeholder="¿Qué te gustó o no? (la IA aprende de esto)" value="${esc(o.feedback || "")}" style="margin-top:4px">
@@ -389,15 +387,17 @@ async function outfits() {
     pane.innerHTML = `<div class="card">
       <label>Ocasión</label><input id="oc" placeholder="ej: oficina, cita, matrimonio de día, carrete, viaje, entrevista">
       <div class="row">${["Trabajo", "Casual finde", "Cita", "Evento formal", "Deporte", "Viaje"].map((x) => `<span class="chip" data-oc="${x}">${x}</span>`).join("")}</div>
-      <label>Clima</label><div class="row"><input id="wx" style="flex:1" placeholder="ej: 14°C, lluvia"><button class="btn sm sec" id="gw">🌤 Auto</button></div>
-      <label>Estilo / ánimo (opcional)</label><input id="md" placeholder="ej: elegante pero cómodo, más atrevido, monocromo">
       ${must ? `<p class="small">Incluir: <b>${esc(must.name)}</b></p>` : ""}
-      <label>Cantidad</label><select id="ct"><option>3</option><option>5</option><option>1</option></select>
+      <details class="more"><summary>Más opciones</summary>
+      <label>Clima</label><div class="row"><input id="wx" style="flex:1" placeholder="vacío = automático"><button class="btn sm sec" id="gw">🌤 Auto</button></div>
+      <label>Estilo / ánimo (opcional)</label><input id="md" placeholder="ej: elegante pero cómodo, monocromo">
+      <label>Cantidad</label><select id="ct"><option>3</option><option>5</option><option>1</option></select></details>
       <button class="btn wide" id="go" style="margin-top:12px">✦ Crear outfits</button></div><div id="out"></div>`;
-    $$(".chip[data-oc]").forEach((c) => (c.onclick = () => ($<HTMLInputElement>("#oc").value = c.dataset.oc!)));
+    $$(".chip[data-oc]").forEach((c) => (c.onclick = () => { $<HTMLInputElement>("#oc").value = c.dataset.oc!; $("#go").click(); }));
     $("#gw").onclick = async () => { $<HTMLInputElement>("#wx").value = "Obteniendo…"; $<HTMLInputElement>("#wx").value = await weather().catch(() => "") || ""; if (!$<HTMLInputElement>("#wx").value) toast("No pude obtener el clima; agrega tu ciudad en Ajustes"); };
     $("#go").onclick = () => guard($("#out"), "La IA está combinando tu armario…", async () => {
-      const r = await AI.suggestOutfits({ occasion: $<HTMLInputElement>("#oc").value, weather: $<HTMLInputElement>("#wx").value, mood: $<HTMLInputElement>("#md").value, count: Number($<HTMLSelectElement>("#ct").value), mustInclude: must ? [must] : [] });
+      const wx = $<HTMLInputElement>("#wx").value || (await weather().catch(() => ""));
+      const r = await AI.suggestOutfits({ occasion: $<HTMLInputElement>("#oc").value, weather: wx, mood: $<HTMLInputElement>("#md").value, count: Number($<HTMLSelectElement>("#ct").value), mustInclude: must ? [must] : [] });
       const out = $("#out");
       out.innerHTML = "";
       for (const o of r.outfits) out.appendChild(outfitCard(await saveOutfit(o, false), map));
@@ -424,7 +424,7 @@ async function outfits() {
 // ======================= PELO =======================
 async function pelo() {
   const f = (await getRec<Face>("profile", "face")) || ({ id: "face", updatedAt: 0, metrics: {}, shapeGuess: "" } as Face);
-  app.innerHTML = `<h1>Cortes de pelo</h1>
+  app.innerHTML = `${seg("pelo")}<h1>Cortes de pelo</h1>
   <div class="card warn small">📸 Selfie frontal, cara recta, buena luz, sin lentes, pelo despejado de la frente y orejas si es posible.</div>
   <div class="card">
     <div class="row"><button class="btn sec" id="ph">🤳 ${f.photo ? "Cambiar foto" : "Tomar selfie"}</button><button class="btn sec" id="pg">🖼 Galería</button></div>
@@ -506,7 +506,7 @@ async function ajustes() {
     <p class="small mut">La key se guarda solo en este dispositivo y se envía únicamente al proveedor elegido. Límite gratis de Google: cupo diario por proyecto; si se agota, espera o vuelve mañana.</p>
     <div class="row" style="margin-top:10px"><button class="btn" id="sv">Guardar</button><button class="btn sec" id="tk">Probar key</button></div>
   </div>
-  <div class="card"><h3>Previsualización fotorrealista (opcional)</h3>
+  <details class="more"><summary>Avanzado: imágenes, sincronización, respaldo</summary><div class="card"><h3>Previsualización fotorrealista (opcional)</h3>
     <p class="small mut">La IA de texto analiza pero no genera imágenes, y los modelos de imagen de Google no tienen plan gratis. Para verte con un corte de pelo o un outfit puesto se usa un modelo de imagen de <a target="_blank" rel="noopener" href="https://fal.ai/dashboard/keys">fal.ai</a> (pago por uso, ~US$0,04–0,15 por imagen).</p>
     <label>API key de fal.ai</label><input id="fk" type="password" value="${esc(s.falKey)}" placeholder="opcional">
     <label>Modelo de edición</label><input id="fm" value="${esc(s.falEditModel)}">
@@ -520,7 +520,7 @@ async function ajustes() {
     <button class="btn sec" id="sv3" style="margin-top:10px">Guardar conexión</button>
     <div id="acct" style="margin-top:12px">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div>` : s.sbUrl ? `<label>Correo</label><input id="em" type="email"><label>Contraseña</label><input id="pw" type="password"><div class="row" style="margin-top:10px"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div>` : ""}</div>
   </div>
-  <div class="card"><h3>Respaldo</h3><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div></div>
+  <div class="card"><h3>Respaldo</h3><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div></div></details>
   <div class="card small mut"><h3 style="color:var(--tx)">Acerca de</h3>
     Versión ${esc(__APP_VERSION__)} · Se actualiza sola: cada vez que hay una versión nueva publicada, el APK y Chrome la cargan automáticamente.<br>
     <b>Automejora:</b> la app aprende de tus calificaciones ★, comentarios y lo que usas, y lo aplica en cada recomendación.<br>
