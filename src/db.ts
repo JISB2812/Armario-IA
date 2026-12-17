@@ -1,5 +1,5 @@
 import { createStore, get, set, del, entries, clear } from "idb-keyval";
-import { validateBackup } from "./util";
+import { validateBackup, migrateRecord, stripLocal, SCHEMA_VERSION } from "./util";
 
 export type Rec = { id: string; updatedAt: number; deleted?: boolean };
 
@@ -118,6 +118,7 @@ export type Settings = {
   sbUrl: string;
   sbKey: string;
   city: string;
+  theme: "auto" | "light" | "dark";
 };
 const DEF: Settings = {
   provider: "gemini",
@@ -131,6 +132,7 @@ const DEF: Settings = {
   sbUrl: "",
   sbKey: "",
   city: "",
+  theme: "auto",
 };
 export function settings(): Settings {
   try {
@@ -145,14 +147,15 @@ export function saveSettings(s: Partial<Settings>) {
 
 export async function exportAll() {
   const out: Record<string, Rec[]> = {};
-  for (const s of STORE_NAMES) out[s] = await all(s, true);
-  return { app: "armario-ia", version: 1, exportedAt: Date.now(), data: out };
+  for (const s of STORE_NAMES) out[s] = (await all(s, true)).map(stripLocal);
+  return { app: "armario-ia", version: SCHEMA_VERSION, exportedAt: Date.now(), data: out };
 }
 export async function importAll(json: any) {
   validateBackup(json, STORE_NAMES);
   let n = 0;
   for (const s of STORE_NAMES) {
-    for (const r of (json.data?.[s] || []) as Rec[]) {
+    for (const raw of (json.data?.[s] || []) as Rec[]) {
+      const r = migrateRecord(s, raw, Number(json.version) || 1).rec as Rec;
       const cur = await getRaw(s, r.id);
       if (!cur || cur.updatedAt < r.updatedAt) {
         await put(s, r, { silent: true, keepTime: true });
@@ -171,4 +174,20 @@ export async function wipeAll() {
 /** Pide al navegador no desalojar los datos (fotos) bajo presión de espacio. */
 export async function requestPersistence() {
   try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch {}
+}
+
+const meta = createStore("armario-meta", "kv");
+/** Migra los datos locales al esquema actual (una sola vez por versión). Devuelve cuántos registros cambió. */
+export async function runMigrations() {
+  const cur = Number((await get("schema", meta)) || 1);
+  if (cur >= SCHEMA_VERSION) return 0;
+  let n = 0;
+  for (const s of STORE_NAMES) {
+    for (const r of await all<Rec>(s, true)) {
+      const m = migrateRecord(s, r, cur);
+      if (m.changed) { await put(s, m.rec, { silent: true, keepTime: true }); n++; }
+    }
+  }
+  await set("schema", SCHEMA_VERSION, meta);
+  return n;
 }

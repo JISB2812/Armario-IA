@@ -4,7 +4,7 @@ export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({
 /** Valida un respaldo JSON antes de importarlo. Lanza Error con mensaje en español. */
 export function validateBackup(json: any, storeNames: readonly string[], maxRecords = 20000) {
   if (!json || typeof json !== "object" || json.app !== "armario-ia") throw new Error("Este archivo no es un respaldo de Armario IA.");
-  if (typeof json.version === "number" && json.version > 1) throw new Error("El respaldo es de una versión más nueva. Actualiza la app e inténtalo otra vez.");
+  if (typeof json.version === "number" && json.version > SCHEMA_VERSION) throw new Error("El respaldo es de una versión más nueva. Actualiza la app e inténtalo otra vez.");
   if (!json.data || typeof json.data !== "object") throw new Error("El respaldo está vacío o dañado.");
   let n = 0;
   for (const s of storeNames) {
@@ -44,4 +44,62 @@ export const cacheSet = (v: string, now = Date.now()) => JSON.stringify({ t: now
 
 export function formatBytes(n: number) {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
+}
+
+// ---------- Esquema, migraciones y fusión por campo ----------
+export const SCHEMA_VERSION = 2;
+const arr = (v: unknown) => (Array.isArray(v) ? v : []);
+
+/** Lleva un registro guardado con un esquema antiguo al actual. Devuelve changed=false si no hubo cambios. */
+export function migrateRecord(store: string, rec: any, from: number): { rec: any; changed: boolean } {
+  if (!rec || rec.deleted || from >= SCHEMA_VERSION) return { rec, changed: false };
+  const r = { ...rec };
+  if (store === "items") {
+    r.colors = arr(r.colors); r.seasons = arr(r.seasons); r.styles = arr(r.styles);
+    r.wornCount = Number.isFinite(r.wornCount) ? r.wornCount : 0;
+    r.formality = Math.min(5, Math.max(1, Math.round(Number(r.formality) || 3)));
+    for (const k of ["name", "category", "subcategory", "pattern", "material", "fit", "notes"]) r[k] = typeof r[k] === "string" ? r[k] : "";
+  } else if (store === "outfits") {
+    r.itemIds = arr(r.itemIds); r.missing = arr(r.missing); r.stylingTips = arr(r.stylingTips); r.worn = arr(r.worn);
+    r.score = Number.isFinite(r.score) ? r.score : 0;
+  } else if (store === "profile") {
+    if (r.id === "pref") { r.likes = arr(r.likes); r.dislikes = arr(r.dislikes); }
+    if (r.id === "body") { r.measures = r.measures && typeof r.measures === "object" ? r.measures : {}; r.ratios = r.ratios && typeof r.ratios === "object" ? r.ratios : {}; }
+  }
+  return { rec: r, changed: JSON.stringify(r) !== JSON.stringify(rec) };
+}
+
+/** Campos que existen solo en este dispositivo y no se sincronizan ni exportan. */
+export function stripLocal<T extends Record<string, any>>(r: T): T {
+  if (!r || !("thumb" in r || "thumbOf" in r)) return r;
+  const { thumb: _t, thumbOf: _o, ...rest } = r as any;
+  return rest;
+}
+
+/** Fusión por campo de dos versiones del mismo registro editadas en dispositivos distintos. */
+export function mergeRecords<T extends { id: string; updatedAt: number; deleted?: boolean }>(a: T, b: T, now = Date.now()): T {
+  const [older, newer] = a.updatedAt <= b.updatedAt ? [a, b] : [b, a];
+  if (newer.deleted) return { ...newer };
+  if (older.deleted) return { ...newer }; // la edición más nueva "revive" el registro
+  const out: any = { ...older, ...newer };
+  for (const k of Object.keys(older)) if ((newer as any)[k] === undefined) out[k] = (older as any)[k];
+  for (const k of ["wornCount", "lastWorn"]) {
+    const x = (older as any)[k], y = (newer as any)[k];
+    if (typeof x === "number" || typeof y === "number") out[k] = Math.max(Number(x) || 0, Number(y) || 0);
+  }
+  for (const k of ["worn"]) {
+    const x = (older as any)[k], y = (newer as any)[k];
+    if (Array.isArray(x) || Array.isArray(y)) out[k] = [...new Set([...arr(x), ...arr(y)])].sort((p: any, q: any) => p - q);
+  }
+  out.updatedAt = Math.max(a.updatedAt, b.updatedAt, now);
+  return out;
+}
+
+export function greeting(hour: number) {
+  return hour < 6 ? "Buenas noches" : hour < 13 ? "Buenos días" : hour < 20 ? "Buenas tardes" : "Buenas noches";
+}
+
+/** Prendas sin usar hace `days` días (o nunca) para sugerir rotación. */
+export function stale<T extends { lastWorn?: number; updatedAt: number; wornCount: number }>(items: T[], days = 30, now = Date.now()): T[] {
+  return items.filter((i) => now - (i.lastWorn ?? i.updatedAt) > days * 864e5);
 }
