@@ -1,24 +1,41 @@
 import "./styles.css";
-import { all, put, getRec, remove, uid, settings, saveSettings, exportAll, importAll, onChange, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
+import { all, put, getRec, remove, uid, settings, saveSettings, exportAll, importAll, wipeAll, requestPersistence, runMigrations, onChange, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 import * as AI from "./ai";
-import { fileToImage, crop, scanBody, scanFace, sampleColors } from "./vision";
+import { makeThumb, outfitCollage } from "./img";
+import { icon } from "./icons";
+import { esc, friendlyError, weatherDesc, cacheGet, cacheSet, formatBytes, greeting, stale } from "./util";
+// MediaPipe (pesado) se carga solo cuando se usa
+type V = typeof import("./vision");
+const vis = () => import("./vision");
+const fileToImage = async (...a: Parameters<V["fileToImage"]>) => (await vis()).fileToImage(...a);
+const crop = async (...a: Parameters<V["crop"]>) => (await vis()).crop(...a);
+const scanBody = async (...a: Parameters<V["scanBody"]>) => (await vis()).scanBody(...a);
+const scanFace = async (...a: Parameters<V["scanFace"]>) => (await vis()).scanFace(...a);
+const sampleColors = async (...a: Parameters<V["sampleColors"]>) => (await vis()).sampleColors(...a);
 import { previewHair, tryOnOutfit } from "./gen";
 import { SETUP_SQL, signIn, signOut, syncNow, session, startAutoSync, onSyncState, resetClient } from "./sync";
 
 declare const __APP_VERSION__: string;
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
 const $$ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => [...r.querySelectorAll(s)] as T[];
-const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const app = $("#app");
 
-function toast(msg: string, ms = 2600) {
+const buzz = (ms = 12) => { try { navigator.vibrate?.(ms); } catch {} };
+function toast(msg: string, ms = 2600, action?: { label: string; fn: () => void }) {
   const t = $("#toast");
   t.textContent = msg;
+  if (action) {
+    const b = document.createElement("button");
+    b.textContent = action.label; b.className = "tact";
+    b.onclick = () => { t.classList.remove("on"); action.fn(); };
+    t.append(" ", b);
+  }
+  t.classList.toggle("act", !!action);
   t.classList.add("on");
   clearTimeout((t as any)._t);
-  (t as any)._t = setTimeout(() => t.classList.remove("on"), ms);
+  (t as any)._t = setTimeout(() => t.classList.remove("on"), action ? Math.max(ms, 6000) : ms);
 }
-const loading = (msg: string) => `<div class="load"><div class="spin"></div>${esc(msg)}</div>`;
+const loading = (msg: string) => `<div class="load" role="status"><div class="spin"></div>${esc(msg)}</div><div class="skel" aria-hidden="true"><i></i><i></i></div>`;
 async function guard<T>(el: HTMLElement | null, msg: string, fn: () => Promise<T>): Promise<T | undefined> {
   const prev = el?.innerHTML;
   if (el) el.innerHTML = loading(msg);
@@ -26,7 +43,7 @@ async function guard<T>(el: HTMLElement | null, msg: string, fn: () => Promise<T
     return await fn();
   } catch (e: any) {
     console.error(e);
-    const m = e?.status === 401 ? e.message?.includes("Google") ? e.message : "API key inválida. Revísala en Ajustes." : e?.status === 429 ? e.message?.includes("cuota") ? e.message : "Límite de uso de la API alcanzado, espera un momento." : e?.message || String(e);
+    const m = friendlyError(e, navigator.onLine);
     if (el) el.innerHTML = `<div class="card warn">⚠️ ${esc(m)}</div>`;
     else toast("⚠️ " + m, 4500);
     void prev;
@@ -47,7 +64,18 @@ function pickFiles(opts: { multiple?: boolean; capture?: boolean } = {}): Promis
 function modal(html: string) {
   const m = document.createElement("div");
   m.className = "modal";
-  m.innerHTML = `<div>${html}</div>`;
+  m.setAttribute("role", "dialog");
+  m.setAttribute("aria-modal", "true");
+  m.innerHTML = `<div><div class="grab" aria-hidden="true"></div>${html}</div>`;
+  const sheet = m.firstElementChild as HTMLElement, grab = $(".grab", m) as HTMLElement;
+  let y0 = 0, dy = 0;
+  grab.style.touchAction = "none";
+  grab.addEventListener("pointerdown", (e) => { y0 = e.clientY; dy = 0; grab.setPointerCapture(e.pointerId); });
+  grab.addEventListener("pointermove", (e) => { if (!grab.hasPointerCapture(e.pointerId)) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)`; sheet.style.animation = "none"; });
+  grab.addEventListener("pointerup", () => { if (dy > 90) m.remove(); else { sheet.style.transform = ""; sheet.style.animation = ""; } });
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") m.remove(); };
+  document.addEventListener("keydown", onKey);
+  new MutationObserver(() => { if (!m.isConnected) document.removeEventListener("keydown", onKey); }).observe(document.body, { childList: true });
   m.addEventListener("click", (e) => { if (e.target === m) m.remove(); });
   document.body.appendChild(m);
   return m;
@@ -58,16 +86,32 @@ const list = (a: string[] = []) => (a.length ? `<ul>${a.map((x) => `<li>${esc(x)
 // ======================= ROUTER =======================
 const seg = (cur: string) => `<div class="seg"><a href="#/cuerpo" class="${cur === "cuerpo" ? "on" : ""}">Cuerpo</a><a href="#/pelo" class="${cur === "pelo" ? "on" : ""}">Pelo</a></div>`;
 const routes: Record<string, () => Promise<void>> = { inicio, cuerpo, armario, outfits, pelo, ajustes };
-async function render() {
+// Renders en serie y solo el último gana: cambiar rápido de pestaña nunca deja una pantalla vieja encima.
+let rid = 0;
+let running: Promise<void> = Promise.resolve();
+function render(): Promise<void> {
+  const my = ++rid;
+  running = running.then(() => (my === rid ? renderNow() : undefined)).catch((e) => console.error(e));
+  return running;
+}
+async function renderNow() {
   const r = (location.hash.replace(/^#\//, "").split("/")[0] || "inicio") as keyof typeof routes;
-  $$("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.t === r || a.dataset.alt === r));
+  $$("#tabs a").forEach((a) => { const on = a.dataset.t === r || a.dataset.alt === r; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
   window.scrollTo(0, 0);
+  $("#gear").classList.toggle("on", r === "ajustes");
   await (routes[r] || inicio)();
+  app.classList.remove("enter"); void app.offsetWidth; app.classList.add("enter");
 }
 window.addEventListener("hashchange", render);
 window.addEventListener("armario-synced", () => { if (!document.querySelector(".modal")) render(); });
 
 // ======================= INICIO =======================
+let pendingAdd = false;
+let installEvt: any = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; });
+const standalone = () => matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone;
+async function installApp() { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; render(); }
+
 async function inicio() {
   const s = settings();
   const items = await all<Item>("items");
@@ -75,35 +119,58 @@ async function inicio() {
   const face = await getRec<Face>("profile", "face");
   const outs = await all<Outfit>("outfits");
   const steps = [
-    [AI.hasKey(), "Pega tu API key gratuita de Google (1 minuto)", "#/ajustes"],
-    [!!body, "Escanea tu cuerpo (molde)", "#/cuerpo"],
-    [items.length >= 5, `Escanea tu ropa (${items.length}/5+)`, "#/armario"],
-    [!!face, "Analiza tu rostro para cortes de pelo", "#/pelo"],
+    [AI.hasKey(), "Conecta tu IA con una key gratuita de Google (1 min)", "#/ajustes", "gear"],
+    [!!body, "Escanea tu cuerpo para crear tu molde", "#/cuerpo", "user"],
+    [items.length >= 5, `Agrega al menos 5 prendas (${Math.min(items.length, 5)}/5)`, "#/armario", "shirt"],
+    [!!face, "Analiza tu rostro para cortes de pelo", "#/pelo", "scissors"],
   ] as const;
-  const todo = steps.filter((x) => !x[0]);
+  const done = steps.filter((x) => x[0]).length;
+  const saved = outs.filter((o) => o.saved);
+  const old = stale(items.filter((i) => i.category !== "accessory"), 30).sort((a, b) => (a.lastWorn ?? a.updatedAt) - (b.lastWorn ?? b.updatedAt)).slice(0, 4);
+  const now = new Date();
   app.innerHTML = `
+  <h1>${greeting(now.getHours())}</h1>
+  <p class="sub">${esc(now.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" }))}</p>
   <div class="card hero">
-    <h1>Tu estilista con IA</h1>
-    <p class="mut">Escanea tu cuerpo y tu ropa; la IA arma outfits, estilos y cortes de pelo para ti, y aprende de lo que te gusta.</p>
-    <button class="btn wide" id="today" style="margin-top:10px">✦ Outfit para hoy</button>
+    <div class="wx small mut" id="wxl"></div>
+    <h3 style="margin-top:8px">¿Qué me pongo hoy?</h3>
+    <p class="small mut">La IA combina tu armario con el clima y lo que aprendió de tus gustos.</p>
+    <button class="btn wide" id="today" style="margin-top:8px">${icon("sparkle")} Outfit para hoy</button>
     <div id="todayOut"></div>
   </div>
-  ${todo.length ? `<div class="card"><h3>Siguiente paso <span class="pill">${steps.length - todo.length}/${steps.length}</span></h3><a class="btn wide sec" href="${todo[0][2]}">${todo[0][1]}</a></div>` : ""}
-  <div class="card"><div class="stat">
-    <span>Prendas</span><span>${items.length}</span>
-    <span>Outfits guardados</span><span>${outs.filter((o) => o.saved).length}</span>
-      </div></div>
+  ${done < steps.length ? `<div class="card"><div class="row sb"><h3 style="margin:0">Configura tu estilista</h3><div class="ring" style="--p:${(done / steps.length) * 100}" aria-label="${done} de ${steps.length}"><span>${done}/${steps.length}</span></div></div>
+    <div style="margin-top:6px">${steps.map((x) => `<a class="step ${x[0] ? "done" : ""}" href="${x[2]}"><span class="dot">${icon("check", 14)}</span><span style="flex:1">${x[1]}</span>${icon("chevron", 16)}</a>`).join("")}</div></div>` : ""}
+  <div class="qa-grid">
+    <a class="qa" id="qaAdd" href="#/armario">${icon("camera", 22)}Agregar ropa</a>
+    <a class="qa" href="#/outfits">${icon("sparkle", 22)}Crear outfits</a>
+    <a class="qa" href="#/cuerpo">${icon("user", 22)}Mi molde</a>
+    <a class="qa" href="#/pelo">${icon("scissors", 22)}Cortes de pelo</a>
+    ${installEvt && !standalone() ? `<a class="qa" id="qaInst" href="#/inicio" style="grid-column:1/-1">${icon("download", 22)}Instalar en este dispositivo</a>` : ""}
+  </div>
+  <div class="kpis" style="margin-top:12px"><div class="kpi"><b>${items.length}</b><span>prendas</span></div><div class="kpi"><b>${saved.length}</b><span>outfits guardados</span></div><div class="kpi"><b>${items.reduce((n, i) => n + i.wornCount, 0)}</b><span>usos</span></div></div>
+  ${old.length ? `<h2>Redescubre tu ropa</h2><p class="small mut" style="margin-top:-4px">Llevan más de 30 días sin usarse.</p><div class="grid" id="old" style="grid-template-columns:repeat(4,1fr);gap:8px"></div>` : ""}
   ${body?.analysis ? `<div class="card"><h3>Tu paleta</h3>${swatches(body.analysis.palette)}</div>` : ""}
-  ${outs.filter((o) => o.saved).length ? `<h2>Guardados recientes</h2><div id="recent"></div>` : ""}`;
+  ${saved.length ? `<h2>Guardados recientes</h2><div id="recent"></div>` : ""}`;
+  $("#qaAdd").onclick = () => { pendingAdd = true; };
+  $("#qaInst") && ($("#qaInst").onclick = (e) => { e.preventDefault(); installApp(); });
+  const oldEl = $("#old");
+  if (oldEl) old.forEach((i) => { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<img src="${i.thumb || i.img}" alt="${esc(i.name)}" loading="lazy">`; d.onclick = () => itemModal(i); oldEl.appendChild(d); });
   const rec = $("#recent");
-  if (rec) { const map = new Map(items.map((i) => [i.id, i])); outs.filter((o) => o.saved).slice(0, 3).forEach((o) => rec.appendChild(outfitCard(o, map))); }
+  if (rec) { const map = new Map(items.map((i) => [i.id, i])); saved.slice(0, 3).forEach((o) => rec.appendChild(outfitCard(o, map))); }
+  // clima: solo en caché o con ciudad guardada (no pide ubicación sin que lo pidas)
+  const wxl = $("#wxl");
+  const showWx = (w: string) => { wxl.innerHTML = w ? `${icon("sun", 18)}<span>${esc(w)}</span>` : ""; };
+  const cached = cacheGet(localStorage.getItem("armario-weather"), 6 * 3600_000);
+  if (cached) showWx(cached);
+  else if (s.city) weather().then(showWx).catch(() => {});
+  else { wxl.innerHTML = `<button class="btn sm sec" id="wxb">${icon("sun", 16)} Ver el clima de hoy</button>`; $("#wxb").onclick = async () => { wxl.textContent = "Buscando clima…"; showWx((await weather().catch(() => "")) || ""); if (!wxl.innerHTML) toast("No pude obtener el clima. Agrega tu ciudad en Ajustes."); }; }
   $("#today").onclick = async () => {
     const box = $("#todayOut");
     await guard(box, "Revisando el clima y tu armario…", async () => {
       const w = await weather().catch(() => "");
       const r = await AI.suggestOutfits({ occasion: "día a día", weather: w, mood: "", count: 1 });
       const map = new Map(items.map((i) => [i.id, i]));
-      box.innerHTML = w ? `<p class="small mut" style="margin-top:10px">🌤 ${esc(w)}</p>` : "";
+      box.innerHTML = "";
       for (const o of r.outfits) box.appendChild(outfitCard(await saveOutfit(o, false), map));
     });
   };
@@ -111,6 +178,17 @@ async function inicio() {
 
 // ======================= WEATHER =======================
 async function weather(): Promise<string> {
+  const hit = cacheGet(localStorage.getItem("armario-weather"), 30 * 60_000);
+  if (hit) return hit;
+  try {
+    const w = await weatherLive();
+    if (w) localStorage.setItem("armario-weather", cacheSet(w));
+    return w;
+  } catch (e) {
+    return cacheGet(localStorage.getItem("armario-weather"), 6 * 3600_000) || ""; // sin red: último clima conocido
+  }
+}
+async function weatherLive(): Promise<string> {
   let lat: number, lon: number, place = "";
   try {
     const p = await new Promise<GeolocationPosition>((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000, maximumAge: 3600_000 }));
@@ -125,7 +203,7 @@ async function weather(): Promise<string> {
   const d = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1`)).json();
   const c = d.current, dy = d.daily;
   const code = c.weather_code;
-  const desc = code === 0 ? "despejado" : code < 4 ? "parcialmente nublado" : code < 50 ? "neblina" : code < 70 ? "lluvia" : code < 80 ? "nieve" : code < 90 ? "chubascos" : "tormenta";
+  const desc = weatherDesc(code);
   return `${place ? place + ": " : ""}${Math.round(c.temperature_2m)}°C ahora (sensación ${Math.round(c.apparent_temperature)}°C), ${desc}, viento ${Math.round(c.wind_speed_10m)} km/h; hoy mín ${Math.round(dy.temperature_2m_min[0])}° / máx ${Math.round(dy.temperature_2m_max[0])}°, prob. lluvia ${dy.precipitation_probability_max[0]}%`;
 }
 
@@ -208,32 +286,38 @@ function bodyAnalysisHtml(a: any) {
 
 // ======================= ARMARIO =======================
 let catFilter = "all";
+let sortBy = "recent";
 async function armario() {
   const items = await all<Item>("items");
-  const cats = ["all", ...AI.CATS.filter((c) => items.some((i) => i.category === c))];
+  const cats = ["all", ...(items.some((i) => i.favorite) ? ["fav"] : []), ...AI.CATS.filter((c) => items.some((i) => i.category === c))];
+  if (!cats.includes(catFilter)) catFilter = "all";
   app.innerHTML = `
-  <div class="row" style="justify-content:space-between"><h1>Armario <span class="pill">${items.length}</span></h1>
-  </div>
-  <p class="small mut">Tip: fotografía varias prendas juntas; la IA las separa.</p>
-  <button class="btn fab" id="addC">＋ Agregar ropa</button>
-  <input id="q" placeholder="Buscar: color, tipo, material…" style="margin:6px 0">
-  <div>${cats.map((c) => `<span class="chip ${catFilter === c ? "on" : ""}" data-c="${c}">${c === "all" ? "Todo" : AI.CAT_ES[c]}</span>`).join("")}</div>
+  <div class="row sb"><h1>Armario</h1><span class="pill acc">${items.length} prendas</span></div>
+  <p class="sub">Fotografía varias prendas juntas: la IA las separa y cataloga.</p>
+  <button class="btn fab" id="addC">${icon("plus")} Agregar ropa</button>
+  <div class="row" style="flex-wrap:nowrap"><input id="q" type="search" aria-label="Buscar prendas" placeholder="Buscar prendas…" style="flex:1"><select id="so" aria-label="Ordenar" style="width:auto;flex:none">${[["recent", "Recientes"], ["worn", "Más usadas"], ["old", "Menos usadas"], ["name", "A–Z"]].map(([v, l]) => `<option value="${v}" ${sortBy === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+  <div class="chips" role="tablist">${cats.map((c) => `<span class="chip ${catFilter === c ? "on" : ""}" role="tab" tabindex="0" aria-selected="${catFilter === c}" data-c="${c}">${icon(c === "fav" ? "heart" : c, 16)}${c === "all" ? "Todo" : c === "fav" ? "Favoritas" : AI.CAT_ES[c]}</span>`).join("")}</div>
   <div id="scanOut"></div>
   <div class="grid" id="grid" style="margin-top:10px"></div>`;
   const draw = () => {
     const q = $<HTMLInputElement>("#q").value.toLowerCase();
     const g = $("#grid");
     g.innerHTML = "";
-    items.filter((i) => (catFilter === "all" || i.category === catFilter) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
+    const sorters: Record<string, (a: Item, b: Item) => number> = { recent: () => 0, worn: (a, b) => b.wornCount - a.wornCount, old: (a, b) => (a.lastWorn ?? 0) - (b.lastWorn ?? 0) || a.wornCount - b.wornCount, name: (a, b) => a.name.localeCompare(b.name, "es") };
+    [...items].sort(sorters[sortBy]).filter((i) => (catFilter === "all" || (catFilter === "fav" ? i.favorite : i.category === catFilter)) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
       const d = document.createElement("div");
       d.className = "item";
-      d.innerHTML = `<img src="${i.img}" loading="lazy"><div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
+      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" alt="${esc(i.name)}">${i.wornCount ? `<span class="tag">${icon("check", 12)}${i.wornCount}</span>` : ""}<div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
       d.onclick = () => itemModal(i);
       g.appendChild(d);
     });
-    if (!items.length) g.innerHTML = `<p class="mut">Tu armario está vacío. Escanea tu ropa para empezar.</p>`;
+    if (!items.length) g.innerHTML = `<div class="card empty" style="grid-column:1/-1"><div class="big">${icon("shirt", 30)}</div><p><b>Tu armario está vacío</b></p><p class="small mut">Toca «＋ Agregar ropa» y fotografía varias prendas juntas: la IA las separa y cataloga.</p></div>`;
+    else if (!g.children.length) g.innerHTML = `<p class="mut" style="grid-column:1/-1">Sin resultados. Prueba otra búsqueda o categoría.</p>`;
   };
-  $$(".chip[data-c]").forEach((c) => (c.onclick = () => { catFilter = c.dataset.c!; armario(); }));
+  $$(".chip[data-c]").forEach((c) => { c.onclick = () => { catFilter = c.dataset.c!; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
+  $("#so").onchange = () => { sortBy = $<HTMLSelectElement>("#so").value; draw(); };
+  document.onkeydown = (e) => { if (e.key === "/" && !(e.target as HTMLElement).matches("input,textarea,select") && location.hash.startsWith("#/armario")) { e.preventDefault(); $("#q").focus(); } };
+  backfillThumbs(items).then((n) => { if (n && location.hash.startsWith("#/armario") && !document.querySelector(".modal")) draw(); });
   $("#q").oninput = draw;
   draw();
   const add = async (capture: boolean) => {
@@ -253,6 +337,7 @@ async function armario() {
     if (n) { toast(`${n} prenda(s) agregada(s)`); armario(); }
   };
   $("#addC").onclick = () => add(false);
+  if (pendingAdd) { pendingAdd = false; add(false); }
 }
 
 async function reviewDetected(src: string, found: Awaited<ReturnType<typeof AI.detectItems>>): Promise<number> {
@@ -286,7 +371,9 @@ function itemModal(i: Item) {
   <label>Nombre</label><input id="n" value="${esc(i.name)}">
   <div class="row"><div style="flex:1"><label>Categoría</label><select id="c">${AI.CATS.map((c) => `<option value="${c}" ${c === i.category ? "selected" : ""}>${AI.CAT_ES[c]}</option>`).join("")}</select></div>
   <div style="flex:1"><label>Formalidad (1-5)</label><input id="f" type="number" min="1" max="5" value="${i.formality}"></div></div>
-  <p class="kv" style="margin-top:10px">${swatches(i.colors)}<br>${esc(i.subcategory)} · ${esc(i.material)} · ${esc(i.fit)} · ${esc(i.pattern)}<br>Temporadas: <b>${esc(i.seasons.join(", "))}</b> · Estilos: <b>${esc(i.styles.join(", "))}</b><br>Usada ${i.wornCount} veces</p>
+  <div style="margin-top:10px">${swatches(i.colors)}${[i.subcategory, i.material, i.fit, i.pattern].filter(Boolean).map((x) => `<span class="chip small">${esc(x)}</span>`).join("")}</div>
+  ${i.seasons.length || i.styles.length ? `<p class="small mut" style="margin:8px 0 0">${[...i.seasons, ...i.styles].map(esc).join(" · ")}</p>` : ""}
+  <p class="small mut" style="margin:6px 0 0">${i.wornCount ? `Usada ${i.wornCount} ${i.wornCount === 1 ? "vez" : "veces"}${i.lastWorn ? ` · última: ${new Date(i.lastWorn).toLocaleDateString("es")}` : ""}` : "Aún sin usar"}</p>
   <label>Notas</label><textarea id="no">${esc(i.notes)}</textarea>
   <div class="row" style="margin-top:12px">
     <button class="btn sec sm" id="fav">${i.favorite ? "★ Favorita" : "☆ Favorita"}</button>
@@ -299,10 +386,24 @@ function itemModal(i: Item) {
     Object.assign(i, { name: $<HTMLInputElement>("#n", m).value, category: $<HTMLSelectElement>("#c", m).value, formality: Number($<HTMLInputElement>("#f", m).value) || i.formality, notes: $<HTMLTextAreaElement>("#no", m).value });
     await put("items", i); m.remove(); armario();
   };
-  $("#fav", m).onclick = async () => { i.favorite = !i.favorite; await put("items", i); $("#fav", m).textContent = i.favorite ? "★ Favorita" : "☆ Favorita"; };
+  $("#fav", m).onclick = async () => { i.favorite = !i.favorite; buzz(); await put("items", i); $("#fav", m).textContent = i.favorite ? "★ Favorita" : "☆ Favorita"; };
   $("#worn", m).onclick = async () => { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); toast("Registrado"); };
-  $("#del", m).onclick = async () => { if (confirm("¿Eliminar esta prenda?")) { await remove("items", i.id); m.remove(); armario(); } };
+  $("#del", m).onclick = async () => {
+    const snap = { ...i };
+    await remove("items", i.id); m.remove(); armario(); buzz(20);
+    toast("Prenda eliminada", 6000, { label: "Deshacer", fn: async () => { await put("items", snap as Item); armario(); } });
+  };
   $("#mk", m).onclick = () => { m.remove(); pendingMust = i; location.hash = "#/outfits"; };
+}
+
+// Genera miniaturas en segundo plano para prendas sin ellas (no cambia updatedAt: no dispara sync)
+async function backfillThumbs(items: Item[]) {
+  let n = 0;
+  for (const i of items) {
+    if (i.thumb && i.thumbOf === i.img.length) continue;
+    try { i.thumb = await makeThumb(i.img); i.thumbOf = i.img.length; await put("items", i, { silent: true, keepTime: true }); n++; } catch {}
+  }
+  return n;
 }
 
 // ======================= OUTFITS & ESTILOS =======================
@@ -328,11 +429,12 @@ function outfitCard(o: Outfit, map: Map<string, Item>) {
   <div class="row" style="margin-top:8px">
     <button class="btn sm ${o.saved ? "sec" : ""}" data-a="save">${o.saved ? "✓ Guardado" : "Guardar"}</button>
     <button class="btn sm sec" data-a="worn">Lo usé hoy</button>
+    <button class="btn sm sec" data-a="share">📤 Compartir</button>
     <button class="btn sm sec" data-a="try">👤 Probármelo</button>
     <button class="btn sm bad" data-a="del">✕</button>
   </div><div class="tryOut"></div>`;
   $$(".stars button", d).forEach((b) => (b.onclick = async () => {
-    o.rating = Number(b.dataset.s);
+    o.rating = Number(b.dataset.s); buzz(); b.classList.add("pop");
     o.saved = o.saved || o.rating >= 4;
     await put("outfits", o);
     $$(".stars button", d).forEach((x) => x.classList.toggle("on", Number(x.dataset.s) <= o.rating!));
@@ -342,13 +444,25 @@ function outfitCard(o: Outfit, map: Map<string, Item>) {
   d.addEventListener("click", async (e) => {
     const a = (e.target as HTMLElement).dataset?.a;
     if (!a) return;
-    if (a === "save") { o.saved = !o.saved; await put("outfits", o); (e.target as HTMLElement).textContent = o.saved ? "✓ Guardado" : "Guardar"; }
+    if (a === "save") { buzz(); o.saved = !o.saved; await put("outfits", o); (e.target as HTMLElement).textContent = o.saved ? "✓ Guardado" : "Guardar"; }
     if (a === "worn") {
       o.worn = [...(o.worn || []), Date.now()]; o.saved = true; await put("outfits", o);
       for (const i of its) { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); }
       toast("Registrado en tu historial"); maybeLearn();
     }
-    if (a === "del") { await remove("outfits", o.id); d.remove(); }
+    if (a === "del") {
+      const snap = { ...o };
+      await remove("outfits", o.id); d.remove(); buzz(20);
+      toast("Outfit eliminado", 6000, { label: "Deshacer", fn: async () => { await put("outfits", snap as Outfit); render(); } });
+    }
+    if (a === "share") {
+      await guard(null, "", async () => {
+        const blob = await outfitCollage(o.title, o.occasion, its.map((i) => ({ src: i.thumb || i.img, label: i.name })));
+        const file = new File([blob], "outfit.jpg", { type: "image/jpeg" });
+        if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: o.title, text: o.why }); } catch (e: any) { if (e?.name !== "AbortError") throw e; } }
+        else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = "outfit.jpg"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000); toast("Imagen descargada"); }
+      });
+    }
     if (a === "try") {
       const body = await getRec<Body>("profile", "body");
       if (!body?.front) return toast("Primero escanea tu cuerpo (foto frontal).");
@@ -378,7 +492,7 @@ async function outfits() {
   const items = await all<Item>("items");
   const map = new Map(items.map((i) => [i.id, i]));
   app.innerHTML = `<h1>Outfits y estilos</h1>
-  <div>${(["crear", "guardados", "estilos"] as const).map((t) => `<span class="chip ${outTab === t ? "on" : ""}" data-t="${t}">${{ crear: "Crear", guardados: "Guardados / historial", estilos: "Estilos para mí" }[t]}</span>`).join("")}</div>
+  <div class="chips">${(["crear", "guardados", "estilos"] as const).map((t) => `<span class="chip ${outTab === t ? "on" : ""}" data-t="${t}">${{ crear: "Crear", guardados: "Guardados / historial", estilos: "Estilos para mí" }[t]}</span>`).join("")}</div>
   <div id="pane"></div>`;
   $$(".chip[data-t]").forEach((c) => (c.onclick = () => { outTab = c.dataset.t as any; outfits(); }));
   const pane = $("#pane");
@@ -405,7 +519,7 @@ async function outfits() {
     });
   } else if (outTab === "guardados") {
     const outs = (await all<Outfit>("outfits")).filter((o) => o.saved || o.worn?.length);
-    pane.innerHTML = outs.length ? "" : `<p class="mut">Aún no guardas outfits. Califícalos con ★ para que la IA aprenda tus gustos.</p>`;
+    pane.innerHTML = outs.length ? "" : `<div class="card empty"><div class="big">${icon("sparkle", 30)}</div><p><b>Aún no guardas outfits</b></p><p class="small mut">Crea uno en «Crear» y califícalo con ★: la IA aprende tus gustos.</p></div>`;
     outs.forEach((o) => pane.appendChild(outfitCard(o, map)));
   } else {
     pane.innerHTML = `<div class="card"><label>Enfoque (opcional)</label><input id="fx" placeholder="ej: verme más profesional, look para verano, renovar sin gastar mucho">
@@ -488,7 +602,11 @@ async function pelo() {
 async function ajustes() {
   const s = settings();
   const ses = await session().catch(() => null);
-  app.innerHTML = `<h1>Ajustes</h1>
+  const lastBackup = localStorage.getItem("armario-backup") ? new Date(Number(localStorage.getItem("armario-backup"))).toLocaleDateString("es") : "";
+  app.innerHTML = `<h1>Ajustes</h1><p class="sub">Todo se guarda solo en tu dispositivo.</p>
+  <div class="card"><h3>Apariencia</h3><div class="themes" role="group" aria-label="Tema">${([["auto", "Automático", "sparkle"], ["light", "Claro", "sun"], ["dark", "Oscuro", "moon"]] as const).map(([v, l, ic]) => `<button data-th="${v}" class="${s.theme === v ? "on" : ""}" aria-pressed="${s.theme === v}">${icon(ic, 22)}${l}</button>`).join("")}</div>
+    ${installEvt && !standalone() ? `<button class="btn sec wide" id="inst" style="margin-top:10px">${icon("download")} Instalar app en este dispositivo</button>` : ""}
+    <button class="btn ghost sm" id="tour" style="margin-top:6px">Ver la bienvenida otra vez</button></div>
   <div class="card"><h3>Motor de IA</h3>
     <label>Proveedor</label><select id="pv"><option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — GRATIS (recomendado)</option><option value="claude" ${s.provider === "claude" ? "selected" : ""}>Anthropic Claude — de pago</option></select>
     <div id="pgem" style="display:${s.provider === "gemini" ? "block" : "none"}">
@@ -520,13 +638,18 @@ async function ajustes() {
     <button class="btn sec" id="sv3" style="margin-top:10px">Guardar conexión</button>
     <div id="acct" style="margin-top:12px">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div>` : s.sbUrl ? `<label>Correo</label><input id="em" type="email"><label>Contraseña</label><input id="pw" type="password"><div class="row" style="margin-top:10px"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div>` : ""}</div>
   </div>
-  <div class="card"><h3>Respaldo</h3><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div></div></details>
+  <div class="card"><h3>Respaldo</h3><p class="small mut">Tus fotos y datos viven solo en este dispositivo. Haz un respaldo de vez en cuando.${lastBackup ? ` Último respaldo: ${esc(lastBackup)}.` : " Aún no has hecho uno."}</p><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div><p class="small mut" id="stor"></p></div>
+  <div class="card"><h3>Privacidad y datos</h3><p class="small mut">Las API keys nunca se incluyen en el respaldo ni se sincronizan. Puedes borrar todo lo guardado en este dispositivo (prendas, outfits, fotos y ajustes).</p><button class="btn bad sm" id="wipe">🗑 Borrar todos mis datos</button></div></details>
   <div class="card small mut"><h3 style="color:var(--tx)">Acerca de</h3>
     Versión ${esc(__APP_VERSION__)} · Se actualiza sola: cada vez que hay una versión nueva publicada, el APK y Chrome la cargan automáticamente.<br>
     <b>Automejora:</b> la app aprende de tus calificaciones ★, comentarios y lo que usas, y lo aplica en cada recomendación.<br>
     <b>Privacidad:</b> el escaneo de pose, silueta y rostro corre en tu dispositivo. Al proveedor de IA se envían las fotos solo cuando pides un análisis.<br>
-    <button class="btn sm sec" id="upd" style="margin-top:8px">Buscar actualización</button>
+    <b>Novedades v2:</b> rediseño completo, bienvenida guiada, tema claro/oscuro, ordenar y filtrar el armario, «Redescubre tu ropa», sync con fusión por campo, miniaturas y migraciones de datos.<br>
+    <div class="row" style="margin-top:8px"><button class="btn sm sec" id="upd">Buscar actualización</button><a class="btn sm sec" target="_blank" rel="noopener" href="https://github.com/jisb2812/armario-ia/issues/new?title=${encodeURIComponent("Sugerencia: ")}&body=${encodeURIComponent("Versión: " + __APP_VERSION__ + "\n\n¿Qué te gustaría mejorar?\n")}">💬 Enviar sugerencia</a></div>
   </div>`;
+  $$(".themes button").forEach((b) => (b.onclick = () => { saveSettings({ theme: b.dataset.th as any }); applyTheme(); $$(".themes button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); }));
+  $("#inst") && ($("#inst").onclick = installApp);
+  $("#tour").onclick = () => onboarding();
   const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim() });
   $("#pv").onchange = () => { const g = $<HTMLSelectElement>("#pv").value === "gemini"; $("#pgem").style.display = g ? "block" : "none"; $("#pcl").style.display = g ? "none" : "block"; };
   $("#sv").onclick = () => { readAI(); toast("Guardado"); };
@@ -546,7 +669,15 @@ async function ajustes() {
     const blob = new Blob([JSON.stringify(await exportAll())], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = `armario-ia-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    localStorage.setItem("armario-backup", String(Date.now())); toast("Respaldo descargado");
   };
+  $("#wipe").onclick = async () => {
+    if (!confirm("Se borrarán TODAS tus prendas, outfits, fotos y ajustes de este dispositivo. ¿Continuar?")) return;
+    if (!confirm("Última confirmación: esta acción no se puede deshacer. ¿Borrar todo?")) return;
+    await wipeAll(); localStorage.clear(); toast("Datos borrados"); location.hash = "#/inicio"; setTimeout(() => location.reload(), 600);
+  };
+  navigator.storage?.estimate?.().then((e) => { const el = $("#stor"); if (el && e.usage != null) el.textContent = `Espacio usado: ${formatBytes(e.usage)}${e.quota ? ` de ${formatBytes(e.quota)}` : ""}`; });
   $("#im").onclick = () => {
     const i = document.createElement("input"); i.type = "file"; i.accept = "application/json";
     i.onchange = async () => { const f = i.files?.[0]; if (f) await guard(null, "", async () => toast(`${await importAll(JSON.parse(await f.text()))} registros importados`)); };
@@ -567,6 +698,47 @@ function startSync() {
 }
 startSync();
 onChange(() => {});
+requestPersistence();
+function applyTheme() {
+  const t = settings().theme;
+  if (t === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.dataset.theme = t;
+  const light = t === "light" || (t === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f6f4ef" : "#0e0f13");
+}
+applyTheme();
+matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", applyTheme);
+$("#tabs").innerHTML = ([["inicio", "home", "Inicio", ""], ["armario", "shirt", "Armario", ""], ["outfits", "sparkle", "Outfits", ""], ["cuerpo", "user", "Yo", "pelo"]] as const).map(([t, ic, l, alt]) => `<a href="#/${t}" data-t="${t}" ${alt ? `data-alt="${alt}"` : ""}>${icon(ic, 22)}${l}</a>`).join("");
+$("#gear").innerHTML = icon("gear", 20);
+const setOffline = () => ($("#offline").hidden = navigator.onLine);
+window.addEventListener("online", setOffline);
+window.addEventListener("offline", setOffline);
+setOffline();
+
+function onboarding() {
+  const slides = [
+    ["sparkle", "Tu estilista personal", "Escanea tu ropa y tu cuerpo; la IA arma outfits, estilos y cortes de pelo pensados para ti."],
+    ["shield", "Tus datos son tuyos", "Fotos y prendas viven en este dispositivo. El escaneo corre aquí; a la IA solo se envía lo que pides analizar. Tus keys nunca salen de tu equipo."],
+    ["gear", "Conéctala en 1 minuto", "Necesitas una API key gratuita de Google (sin tarjeta). Te guío paso a paso en Ajustes."],
+  ];
+  let i = 0;
+  const m = modal(`<div class="onb" id="ob"></div>`);
+  const draw = () => {
+    const [ic, t, d] = slides[i];
+    $("#ob", m).innerHTML = `<div class="big">${icon(ic, 34)}</div><h1 style="margin:6px 0">${t}</h1><p class="mut">${d}</p>
+    <div class="dots">${slides.map((_, k) => `<i class="${k === i ? "on" : ""}"></i>`).join("")}</div>
+    <div class="row" style="justify-content:center"><button class="btn ghost" id="obs">Omitir</button><button class="btn" id="obn">${i === slides.length - 1 ? "Empezar" : "Siguiente"}</button></div>`;
+    $("#obs", m).onclick = () => m.remove();
+    $("#obn", m).onclick = () => {
+      if (i === slides.length - 1) { m.remove(); if (!AI.hasKey()) location.hash = "#/ajustes"; }
+      else { i++; draw(); }
+    };
+  };
+  draw();
+  localStorage.setItem("armario-onb", "1");
+}
+if (!localStorage.getItem("armario-onb")) setTimeout(onboarding, 400);
+runMigrations().then((n) => { if (n) render(); }).catch(console.warn);
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("./sw.js").then((reg) => {

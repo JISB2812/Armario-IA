@@ -2,6 +2,7 @@
 // Local-first: IndexedDB is the source of truth on each device; records merge by last-write-wins.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { settings, all, getRaw, put, STORE_NAMES, onChange, type Rec, type StoreName } from "./db";
+import { mergeRecords, stripLocal } from "./util";
 
 export const SETUP_SQL = `create table if not exists public.armario_records (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
@@ -67,7 +68,12 @@ export async function syncNow(): Promise<string> {
         const store = row.store as StoreName;
         if (!STORE_NAMES.includes(store)) continue;
         const cur = await getRaw(store, row.id);
-        if (!cur || cur.updatedAt < row.updated_at) { await put(store, row.data as Rec, { silent: true, keepTime: true }); pulled++; }
+        const remote = row.data as Rec;
+        if (!cur) { await put(store, remote, { silent: true, keepTime: true }); pulled++; }
+        else if (cur.updatedAt > last && cur.updatedAt !== row.updated_at) {
+          // editado en ambos dispositivos desde el último sync: fusión por campo (se vuelve a subir)
+          await put(store, mergeRecords(cur, remote), { silent: true, keepTime: true }); pulled++;
+        } else if (cur.updatedAt < row.updated_at) { await put(store, remote, { silent: true, keepTime: true }); pulled++; }
       }
       if (!data || data.length < 200) break;
     }
@@ -76,7 +82,7 @@ export async function syncNow(): Promise<string> {
     for (const store of STORE_NAMES) {
       const recs = (await all<Rec>(store, true)).filter((r) => r.updatedAt > last);
       for (let i = 0; i < recs.length; i += 20) {
-        const batch = recs.slice(i, i + 20).map((r) => ({ store, id: r.id, updated_at: r.updatedAt, data: r }));
+        const batch = recs.slice(i, i + 20).map((r) => ({ store, id: r.id, updated_at: r.updatedAt, data: stripLocal(r) }));
         const { error } = await c.from("armario_records").upsert(batch, { onConflict: "user_id,store,id" });
         if (error) throw error;
         pushed += batch.length;
@@ -94,9 +100,14 @@ export async function syncNow(): Promise<string> {
   }
 }
 
+let fails = 0;
+const trySync = () => syncNow().then(() => { fails = 0; }).catch(() => { fails++; });
 export function startAutoSync() {
-  onChange(() => { clearTimeout(timer); timer = setTimeout(() => syncNow().catch(() => {}), 2500); });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow().catch(() => {}); });
-  setInterval(() => syncNow().catch(() => {}), 60_000);
-  syncNow().catch(() => {});
+  // Los cambios hechos sin conexión quedan pendientes (se envía todo lo posterior al último sync) y se reintentan al volver la red.
+  window.addEventListener("online", () => { fails = 0; trySync(); });
+  onChange(() => { clearTimeout(timer); timer = setTimeout(trySync, 2500); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") trySync(); });
+  let tick = 0;
+  setInterval(() => { if (navigator.onLine && ++tick >= Math.min(2 ** fails, 30)) { tick = 0; trySync(); } }, 60_000); // backoff exponencial tras fallos
+  trySync();
 }
