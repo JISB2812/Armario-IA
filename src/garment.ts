@@ -26,36 +26,6 @@ export function colorName(hex: string): string {
   return best[0];
 }
 
-/** Colores dominantes (ignora blanco de fondo) por cuantización + fusión de cercanos. */
-export async function dominantColors(url: string, max = 3): Promise<{ name: string; hex: string }[]> {
-  const im = await loadImg(url);
-  const k = 96 / Math.max(im.naturalWidth, im.naturalHeight);
-  const w = Math.max(1, Math.round(im.naturalWidth * k)), h = Math.max(1, Math.round(im.naturalHeight * k));
-  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  const g = c.getContext("2d", { willReadFrequently: true })!;
-  g.drawImage(im, 0, 0, w, h);
-  const d = g.getImageData(0, 0, w, h).data;
-  const bins = new Map<number, [number, number, number, number]>();
-  let total = 0;
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i], gg = d[i + 1], b = d[i + 2];
-    if (r > 242 && gg > 242 && b > 242) continue; // fondo blanco
-    const key = ((r >> 4) << 8) | ((gg >> 4) << 4) | (b >> 4);
-    const e = bins.get(key) || [0, 0, 0, 0];
-    e[0]++; e[1] += r; e[2] += gg; e[3] += b; bins.set(key, e); total++;
-  }
-  if (!total) return [];
-  const list = [...bins.values()].map((e) => ({ n: e[0], r: e[1] / e[0], g: e[2] / e[0], b: e[3] / e[0] })).sort((a, b) => b.n - a.n);
-  const out: { n: number; r: number; g: number; b: number }[] = [];
-  for (const e of list) {
-    const m = out.find((o) => (o.r - e.r) ** 2 + (o.g - e.g) ** 2 + (o.b - e.b) ** 2 < 45 ** 2);
-    if (m) { const t = m.n + e.n; m.r = (m.r * m.n + e.r * e.n) / t; m.g = (m.g * m.n + e.g * e.n) / t; m.b = (m.b * m.n + e.b * e.n) / t; m.n = t; }
-    else out.push({ ...e });
-  }
-  out.sort((a, b) => b.n - a.n);
-  return out.filter((o, i) => i === 0 || o.n / total >= 0.12).slice(0, max).map((o) => { const hex = toHex(o.r, o.g, o.b); return { name: colorName(hex), hex }; });
-}
-
 /** Mezcla colores medidos con los de la IA: hex siempre válido; conserva nombres de la IA si coinciden. */
 export function mergeColors(measured: { name: string; hex: string }[], ai: { name?: string; hex?: string }[] = []) {
   const aiOk = ai.map((c) => ({ name: String(c?.name || ""), hex: normHex(c?.hex) })).filter((c) => c.hex) as { name: string; hex: string }[];
@@ -67,11 +37,47 @@ export function mergeColors(measured: { name: string; hex: string }[], ai: { nam
   });
 }
 
+/** Componente conectado de la máscara más relevante (grande y cercano al centro); rellena huecos. */
+function mainComponent(m: Uint8Array, W: number, H: number): Uint8Array {
+  const lab = new Int32Array(W * H), q = new Int32Array(W * H);
+  let best = 0, bestScore = 0, id = 0;
+  const sizes: number[] = [0], cx = W / 2, cy = H / 2;
+  for (let s = 0; s < W * H; s++) {
+    if (!m[s] || lab[s]) continue;
+    id++; let qh = 0, qt = 0, n = 0, sx = 0, sy = 0; q[qt++] = s; lab[s] = id;
+    while (qh < qt) {
+      const p = q[qh++], x = p % W, y = (p / W) | 0; n++; sx += x; sy += y;
+      if (x > 0 && m[p - 1] && !lab[p - 1]) { lab[p - 1] = id; q[qt++] = p - 1; }
+      if (x < W - 1 && m[p + 1] && !lab[p + 1]) { lab[p + 1] = id; q[qt++] = p + 1; }
+      if (y > 0 && m[p - W] && !lab[p - W]) { lab[p - W] = id; q[qt++] = p - W; }
+      if (y < H - 1 && m[p + W] && !lab[p + W]) { lab[p + W] = id; q[qt++] = p + W; }
+    }
+    sizes.push(n);
+    const dist = Math.hypot(sx / n - cx, sy / n - cy) / Math.hypot(cx, cy);
+    const score = n * (1 - 0.5 * dist);
+    if (score > bestScore) { bestScore = score; best = id; }
+  }
+  const out = new Uint8Array(W * H);
+  if (!best) return out;
+  for (let p = 0; p < W * H; p++) if (lab[p] === best) out[p] = 1;
+  // rellenar huecos: fondo conectado a los bordes; lo demás pasa a prenda
+  const bgm = new Uint8Array(W * H); let qh = 0, qt = 0;
+  const seed = (p: number) => { if (!out[p] && !bgm[p]) { bgm[p] = 1; q[qt++] = p; } };
+  for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); }
+  for (let y = 0; y < H; y++) { seed(y * W); seed(y * W + W - 1); }
+  while (qh < qt) { const p = q[qh++], x = p % W; if (x > 0) seed(p - 1); if (x < W - 1) seed(p + 1); if (p >= W) seed(p - W); if (p < W * (H - 1)) seed(p + W); }
+  for (let p = 0; p < W * H; p++) if (!bgm[p]) out[p] = 1;
+  return out;
+}
+
+export type Cleaned = { url: string; colors: { name: string; hex: string }[]; segmented: boolean };
+
 /**
- * Deja la prenda sobre fondo blanco puro: quita fondo conectado a los bordes (flood fill por color),
- * recorta al contenido y la centra/escala a un lienzo cuadrado sin perder resolución (máx. 1.6x).
+ * Segmenta la prenda con un modelo en el dispositivo, la deja sobre fondo blanco puro, recortada,
+ * centrada y escalada a un lienzo cuadrado (sin sobre-ampliar), y mide los colores SOLO con la máscara.
+ * Si el modelo falla o la máscara no es creíble, conserva el recorte original sin tocar píxeles.
  */
-export async function cleanGarment(url: string, opts: { size?: number; pad?: number; maxSrc?: number } = {}): Promise<string> {
+export async function cleanGarment(url: string, opts: { size?: number; pad?: number; maxSrc?: number } = {}): Promise<Cleaned> {
   const size = opts.size ?? 1000, pad = opts.pad ?? 0.07;
   const im = await loadImg(url);
   const ks = Math.min(1, (opts.maxSrc ?? 1600) / Math.max(im.naturalWidth, im.naturalHeight));
@@ -79,62 +85,70 @@ export async function cleanGarment(url: string, opts: { size?: number; pad?: num
   const src = document.createElement("canvas"); src.width = W; src.height = H;
   const sg = src.getContext("2d", { willReadFrequently: true })!;
   sg.drawImage(im, 0, 0, W, H);
-  const img = sg.getImageData(0, 0, W, H), d = img.data;
+  const px = sg.getImageData(0, 0, W, H).data;
 
-  // color de fondo = mediana del borde
-  const bs: number[][] = [[], [], []];
-  const push = (x: number, y: number) => { const i = (y * W + x) * 4; bs[0].push(d[i]); bs[1].push(d[i + 1]); bs[2].push(d[i + 2]); };
-  for (let x = 0; x < W; x += 2) { push(x, 0); push(x, H - 1); }
-  for (let y = 0; y < H; y += 2) { push(0, y); push(W - 1, y); }
-  const med = bs.map((a) => a.sort((p, q) => p - q)[a.length >> 1]);
-  const spread = bs.map((a, c) => { const m = med[c]; return a.reduce((s, v) => s + Math.abs(v - m), 0) / a.length; });
-  const tol = Math.min(70, 26 + (spread[0] + spread[1] + spread[2]) * 1.2);
-
-  const mask = new Uint8Array(W * H); // 1 = fondo
-  const q = new Int32Array(W * H); let qh = 0, qt = 0;
-  const isBg = (p: number) => { const i = p * 4; return Math.hypot(d[i] - med[0], d[i + 1] - med[1], d[i + 2] - med[2]) < tol; };
-  const seed = (p: number) => { if (!mask[p] && isBg(p)) { mask[p] = 1; q[qt++] = p; } };
-  for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); }
-  for (let y = 0; y < H; y++) { seed(y * W); seed(y * W + W - 1); }
-  while (qh < qt) {
-    const p = q[qh++], x = p % W;
-    if (x > 0) seed(p - 1); if (x < W - 1) seed(p + 1); if (p >= W) seed(p - W); if (p < W * (H - 1)) seed(p + W);
-  }
-  let fg = 0, x0 = W, y0 = H, x1 = 0, y1 = 0;
-  for (let p = 0; p < W * H; p++) if (!mask[p]) { fg++; const x = p % W, y = (p / W) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  const ratio = fg / (W * H);
-  const ok = ratio > 0.06 && ratio < 0.97;
-  if (!ok) { x0 = 0; y0 = 0; x1 = W - 1; y1 = H - 1; }
-
-  // compone sobre blanco con borde suavizado (alpha por distancia al fondo cerca del borde de la máscara)
-  const out = document.createElement("canvas"); out.width = W; out.height = H;
-  const og = out.getContext("2d")!;
-  const od = og.createImageData(W, H);
-  for (let p = 0; p < W * H; p++) {
-    const i = p * 4;
-    let a = 1;
-    if (ok && mask[p]) a = 0;
-    else if (ok) {
-      const x = p % W; let near = false;
-      if ((x > 0 && mask[p - 1]) || (x < W - 1 && mask[p + 1]) || (p >= W && mask[p - W]) || (p < W * (H - 1) && mask[p + W])) near = true;
-      if (near) { const dd = Math.hypot(d[i] - med[0], d[i + 1] - med[1], d[i + 2] - med[2]); a = Math.max(0.35, Math.min(1, (dd - tol * 0.6) / (tol * 0.8))); }
+  let alpha: Float32Array | null = null, x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+  try {
+    const { saliency } = await import("./segment");
+    const sal = await saliency(src);
+    const bin = new Uint8Array(W * H);
+    for (let p = 0; p < W * H; p++) bin[p] = sal[p] > 0.5 ? 1 : 0;
+    const main = mainComponent(bin, W, H);
+    let n = 0, mx0 = W, my0 = H, mx1 = 0, my1 = 0;
+    for (let p = 0; p < W * H; p++) if (main[p]) { n++; const x = p % W, y = (p / W) | 0; if (x < mx0) mx0 = x; if (x > mx1) mx1 = x; if (y < my0) my0 = y; if (y > my1) my1 = y; }
+    if (n / (W * H) > 0.04) {
+      alpha = new Float32Array(W * H);
+      // borde suave: probabilidad del modelo restringida a la zona de la máscara dilatada 1px
+      for (let p = 0; p < W * H; p++) alpha[p] = main[p] ? 1 : 0;
+      const soft = new Float32Array(W * H);
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const p = y * W + x; soft[p] = (alpha[p] * 4 + alpha[p - 1] + alpha[p + 1] + alpha[p - W] + alpha[p + W]) / 8; }
+      for (let p = 0; p < W * H; p++) if (soft[p] > 0 || alpha[p]) alpha[p] = Math.max(soft[p], alpha[p] ? 0.6 : 0);
+      x0 = mx0; y0 = my0; x1 = mx1; y1 = my1;
     }
-    od.data[i] = d[i] * a + 255 * (1 - a); od.data[i + 1] = d[i + 1] * a + 255 * (1 - a); od.data[i + 2] = d[i + 2] * a + 255 * (1 - a); od.data[i + 3] = 255;
-  }
-  og.putImageData(od, 0, 0);
+  } catch (e) { console.warn("segmentación no disponible", e); }
 
-  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
-  const inner = size * (1 - 2 * pad);
-  const k = Math.min(inner / cw, inner / ch, 1.6 / ks); // sin sobre-ampliar
-  const dw = cw * k * ks, dh = ch * k * ks;
-  const fin = document.createElement("canvas"); fin.width = size; fin.height = size;
-  const fg2 = fin.getContext("2d")!;
-  fg2.fillStyle = "#fff"; fg2.fillRect(0, 0, size, size);
-  fg2.imageSmoothingQuality = "high";
+  // colores: solo píxeles dentro de la máscara (erosionada); sin máscara, centro de la imagen
+  const colors = measureColors(px, W, H, alpha);
+
+  const out = document.createElement("canvas"); out.width = W; out.height = H;
+  const od = out.getContext("2d")!.createImageData(W, H);
+  for (let p = 0; p < W * H; p++) {
+    const i = p * 4, a = alpha ? alpha[p] : 1;
+    od.data[i] = px[i] * a + 255 * (1 - a); od.data[i + 1] = px[i + 1] * a + 255 * (1 - a); od.data[i + 2] = px[i + 2] * a + 255 * (1 - a); od.data[i + 3] = 255;
+  }
+  out.getContext("2d")!.putImageData(od, 0, 0);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1, inner = size * (1 - 2 * pad);
   const sc = Math.min(inner / cw, inner / ch, 1.6);
-  fg2.drawImage(out, x0, y0, cw, ch, (size - cw * sc) / 2, (size - ch * sc) / 2, cw * sc, ch * sc);
-  void dw; void dh;
-  return fin.toDataURL("image/jpeg", 0.93);
+  const fin = document.createElement("canvas"); fin.width = size; fin.height = size;
+  const f = fin.getContext("2d")!;
+  f.fillStyle = "#fff"; f.fillRect(0, 0, size, size);
+  f.imageSmoothingQuality = "high";
+  f.drawImage(out, x0, y0, cw, ch, (size - cw * sc) / 2, (size - ch * sc) / 2, cw * sc, ch * sc);
+  return { url: fin.toDataURL("image/jpeg", 0.93), colors, segmented: !!alpha };
+}
+
+function measureColors(px: Uint8ClampedArray, W: number, H: number, alpha: Float32Array | null, max = 3) {
+  const bins = new Map<number, [number, number, number, number]>();
+  let total = 0;
+  const step = Math.max(1, Math.round(Math.sqrt((W * H) / 40000)));
+  for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) {
+    const p = y * W + x;
+    if (alpha) { if (alpha[p] < 1) continue; if (x < 2 || y < 2 || x >= W - 2 || y >= H - 2) continue; if (alpha[p - 2] < 1 || alpha[p + 2] < 1 || alpha[p - 2 * W] < 1 || alpha[p + 2 * W] < 1) continue; }
+    else if (x < W * 0.25 || x > W * 0.75 || y < H * 0.25 || y > H * 0.75) continue;
+    const i = p * 4, r = px[i], g = px[i + 1], b = px[i + 2];
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const e = bins.get(key) || [0, 0, 0, 0];
+    e[0]++; e[1] += r; e[2] += g; e[3] += b; bins.set(key, e); total++;
+  }
+  if (!total) return [];
+  const list = [...bins.values()].map((e) => ({ n: e[0], r: e[1] / e[0], g: e[2] / e[0], b: e[3] / e[0] })).sort((a, b) => b.n - a.n);
+  const outc: { n: number; r: number; g: number; b: number }[] = [];
+  for (const e of list) {
+    const m = outc.find((o) => (o.r - e.r) ** 2 + (o.g - e.g) ** 2 + (o.b - e.b) ** 2 < 45 ** 2);
+    if (m) { const t = m.n + e.n; m.r = (m.r * m.n + e.r * e.n) / t; m.g = (m.g * m.n + e.g * e.n) / t; m.b = (m.b * m.n + e.b * e.n) / t; m.n = t; } else outc.push({ ...e });
+  }
+  outc.sort((a, b) => b.n - a.n);
+  return outc.filter((o, i) => i === 0 || o.n / total >= 0.15).slice(0, max).map((o) => { const hex = toHex(o.r, o.g, o.b); return { name: colorName(hex), hex }; });
 }
 
 /** Corrige/normaliza lo que devuelve la IA para que nunca rompa el guardado. */

@@ -164,7 +164,7 @@ async function detectItemsOnce(img: Img) {
     : `su bounding box en píxeles absolutos de esta imagen de ${img.w}x${img.h} px (x,y = esquina superior izquierda)`;
   const r = await ask(z.object({ items: z.array(ItemSchema) }), [
     imgBlock(img.url),
-    { type: "text", text: `Identifica CADA prenda, calzado o accesorio visible (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
+    { type: "text", text: `Identifica CADA prenda, calzado o accesorio visible (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Da UN solo elemento por prenda (nunca juntes varias prendas en una entrada) y un bounding box AJUSTADO a esa prenda, sin incluir cama, piso, muebles ni otras prendas. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
   ], "medium");
   if (gem && img.w && img.h) r.items.forEach((i) => { i.box = { x: (i.box.x / 1000) * img.w!, y: (i.box.y / 1000) * img.h!, w: (i.box.w / 1000) * img.w!, h: (i.box.h / 1000) * img.h! }; });
   r.items.forEach((i) => {
