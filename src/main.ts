@@ -1,6 +1,8 @@
 import "./styles.css";
 import { all, put, getRec, remove, uid, settings, saveSettings, exportAll, importAll, wipeAll, requestPersistence, runMigrations, onChange, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 import * as AI from "./ai";
+import * as G from "./garment";
+import { sanitizeBox } from "./garment";
 import { makeThumb, outfitCollage } from "./img";
 import { icon } from "./icons";
 import { esc, friendlyError, weatherDesc, cacheGet, cacheSet, formatBytes, greeting, stale } from "./util";
@@ -327,10 +329,10 @@ async function armario() {
     let n = 0;
     for (const [k, f] of files.entries()) {
       await guard(out, `Analizando foto ${k + 1}/${files.length} con IA…`, async () => {
-        const img = await fileToImage(f, 1280);
+        const img = await fileToImage(f, 1600, 0.92);
         const found = await AI.detectItems(img);
         if (!found.length) throw new Error("No encontré prendas en la foto.");
-        n += await reviewDetected(img.url, found);
+        n += await reviewDetected(img.url, img.w, img.h, found);
         out.innerHTML = "";
       });
     }
@@ -340,11 +342,18 @@ async function armario() {
   if (pendingAdd) { pendingAdd = false; add(false); }
 }
 
-async function reviewDetected(src: string, found: Awaited<ReturnType<typeof AI.detectItems>>): Promise<number> {
-  const crops = await Promise.all(found.map((f) => (found.length === 1 && f.box.w * f.box.h < 1 ? Promise.resolve(src) : crop(src, f.box))));
+async function reviewDetected(src: string, imgW: number, imgH: number, found: Awaited<ReturnType<typeof AI.detectItems>>): Promise<number> {
+  const crops = await Promise.all(found.map(async (f) => {
+    const box = sanitizeBox(f.box, imgW, imgH);
+    const raw = await crop(src, box, 0.05, 1600);
+    let clean = raw;
+    try { clean = await G.cleanGarment(raw); } catch {}
+    try { const m = await G.dominantColors(clean); f.colors = G.mergeColors(m, f.colors); } catch { f.colors = G.mergeColors([], f.colors); }
+    return clean;
+  }));
   return new Promise((res) => {
     const m = modal(`<h2>Detecté ${found.length} prenda(s)</h2><p class="small mut">Desmarca las que no quieras y corrige nombres si hace falta.</p>
-    <div class="grid">${found.map((f, i) => `<div class="item sel" data-i="${i}"><img src="${crops[i]}"><div class="meta"><input value="${esc(f.name)}" data-n="${i}" style="padding:6px;font-size:12.5px"><span class="small mut">${AI.CAT_ES[f.category]} · ${esc(f.material)}</span></div></div>`).join("")}</div>
+    <div class="grid">${found.map((f, i) => `<div class="item sel" data-i="${i}"><img src="${crops[i]}"><div class="meta"><input value="${esc(f.name)}" data-n="${i}" style="padding:6px;font-size:12.5px"><span class="small mut">${AI.CAT_ES[f.category]} · ${esc(f.material)}</span><div>${swatches(f.colors)}</div></div></div>`).join("")}</div>
     <div class="row" style="margin-top:12px"><button class="btn sec" id="cx">Cancelar</button><button class="btn" id="ok" style="flex:1">Guardar seleccionadas</button></div>`);
     const sel = new Set(found.map((_, i) => i));
     $$(".item[data-i]", m).forEach((el) => el.addEventListener("click", (e) => {
@@ -371,8 +380,11 @@ function itemModal(i: Item) {
   <label>Nombre</label><input id="n" value="${esc(i.name)}">
   <div class="row"><div style="flex:1"><label>Categoría</label><select id="c">${AI.CATS.map((c) => `<option value="${c}" ${c === i.category ? "selected" : ""}>${AI.CAT_ES[c]}</option>`).join("")}</select></div>
   <div style="flex:1"><label>Formalidad (1-5)</label><input id="f" type="number" min="1" max="5" value="${i.formality}"></div></div>
-  <div style="margin-top:10px">${swatches(i.colors)}${[i.subcategory, i.material, i.fit, i.pattern].filter(Boolean).map((x) => `<span class="chip small">${esc(x)}</span>`).join("")}</div>
-  ${i.seasons.length || i.styles.length ? `<p class="small mut" style="margin:8px 0 0">${[...i.seasons, ...i.styles].map(esc).join(" · ")}</p>` : ""}
+  <label>Colores</label><div id="cols"></div><button class="btn sec sm" id="addCol" style="margin-top:6px">+ Color</button>
+  <div class="row"><div style="flex:1"><label>Subcategoría</label><input id="sub" value="${esc(i.subcategory)}"></div><div style="flex:1"><label>Material</label><input id="mat" value="${esc(i.material)}"></div></div>
+  <div class="row"><div style="flex:1"><label>Calce</label><input id="fit" value="${esc(i.fit)}"></div><div style="flex:1"><label>Patrón</label><input id="pat" value="${esc(i.pattern)}"></div></div>
+  <label>Temporadas</label><div id="seas">${["primavera", "verano", "otoño", "invierno"].map((t) => `<span class="chip ${i.seasons.includes(t) ? "on" : ""}" data-t="${t}">${t}</span>`).join("")}</div>
+  <label>Estilos (separados por coma)</label><input id="sty" value="${esc(i.styles.join(", "))}">
   <p class="small mut" style="margin:6px 0 0">${i.wornCount ? `Usada ${i.wornCount} ${i.wornCount === 1 ? "vez" : "veces"}${i.lastWorn ? ` · última: ${new Date(i.lastWorn).toLocaleDateString("es")}` : ""}` : "Aún sin usar"}</p>
   <label>Notas</label><textarea id="no">${esc(i.notes)}</textarea>
   <div class="row" style="margin-top:12px">
@@ -381,8 +393,24 @@ function itemModal(i: Item) {
     <button class="btn sec sm" id="mk">✦ Outfits con esta</button>
     <button class="btn bad sm" id="del">Eliminar</button>
   </div>
+  <div class="row" style="margin-top:8px"><button class="btn sec sm" id="rep">📷 Cambiar foto</button><button class="btn sec sm" id="cln">✨ Fondo blanco y encuadre</button></div>
   <button class="btn wide" id="sv" style="margin-top:12px">Guardar</button>`);
+  let cols = i.colors.map((c) => ({ ...c, hex: G.normHex(c.hex) || "#808080" }));
+  const drawCols = () => {
+    $("#cols", m).innerHTML = cols.map((c, k) => `<div class="row" style="margin-bottom:4px"><input type="color" data-ch="${k}" value="${c.hex}" style="width:48px;padding:2px;flex:none"><input data-cn="${k}" value="${esc(c.name)}" style="flex:1"><button class="btn bad sm" data-cd="${k}">✕</button></div>`).join("");
+    $$("[data-ch]", m).forEach((el) => (el.oninput = () => { const k = Number((el as HTMLElement).dataset.ch); cols[k].hex = (el as HTMLInputElement).value; cols[k].name = G.colorName(cols[k].hex); $<HTMLInputElement>(`[data-cn="${k}"]`, m).value = cols[k].name; }));
+    $$("[data-cn]", m).forEach((el) => (el.oninput = () => { cols[Number((el as HTMLElement).dataset.cn)].name = (el as HTMLInputElement).value; }));
+    $$("[data-cd]", m).forEach((el) => (el.onclick = () => { cols.splice(Number((el as HTMLElement).dataset.cd), 1); drawCols(); }));
+  };
+  drawCols();
+  $("#addCol", m).onclick = () => { cols.push({ name: "Gris", hex: "#808080" }); drawCols(); };
+  const seasons = new Set(i.seasons);
+  $$("#seas .chip", m).forEach((el) => (el.onclick = () => { const t = (el as HTMLElement).dataset.t!; seasons.has(t) ? seasons.delete(t) : seasons.add(t); el.classList.toggle("on"); }));
+  const setImg = async (url: string) => { i.img = url; (m.querySelector("img") as HTMLImageElement).src = url; const mc = await G.dominantColors(url).catch(() => []); if (mc.length) { cols = G.mergeColors(mc, cols); drawCols(); } };
+  $("#cln", m).onclick = () => guard(null, "", async () => { await setImg(await G.cleanGarment(i.img)); toast("Fondo limpiado"); });
+  $("#rep", m).onclick = async () => { const [f] = await pickFiles(); if (!f) return; await guard(null, "", async () => { const im = await fileToImage(f, 1600, 0.92); await setImg(await G.cleanGarment(im.url)); toast("Foto reemplazada"); }); };
   $("#sv", m).onclick = async () => {
+    Object.assign(i, { colors: cols.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), hex: c.hex })), subcategory: $<HTMLInputElement>("#sub", m).value, material: $<HTMLInputElement>("#mat", m).value, fit: $<HTMLInputElement>("#fit", m).value, pattern: $<HTMLInputElement>("#pat", m).value, seasons: [...seasons], styles: $<HTMLInputElement>("#sty", m).value.split(",").map((x) => x.trim()).filter(Boolean) });
     Object.assign(i, { name: $<HTMLInputElement>("#n", m).value, category: $<HTMLSelectElement>("#c", m).value, formality: Number($<HTMLInputElement>("#f", m).value) || i.formality, notes: $<HTMLTextAreaElement>("#no", m).value });
     await put("items", i); m.remove(); armario();
   };

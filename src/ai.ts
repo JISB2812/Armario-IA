@@ -155,6 +155,9 @@ const ItemSchema = z.object({
   box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).describe("bounding box en píxeles de la imagen"),
 });
 export async function detectItems(img: Img) {
+  try { return await detectItemsOnce(img); } catch (e: any) { if (e?.status === 401 || e?.status === 429 || /API key|cuota/i.test(e?.message || "")) throw e; return detectItemsOnce(img); }
+}
+async function detectItemsOnce(img: Img) {
   const gem = settings().provider !== "claude";
   const boxTxt = gem
     ? "su bounding box en coordenadas NORMALIZADAS de 0 a 1000 relativas al ancho y alto de la imagen (x,y = esquina superior izquierda; w,h = ancho y alto)"
@@ -164,6 +167,11 @@ export async function detectItems(img: Img) {
     { type: "text", text: `Identifica CADA prenda, calzado o accesorio visible (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
   ], "medium");
   if (gem && img.w && img.h) r.items.forEach((i) => { i.box = { x: (i.box.x / 1000) * img.w!, y: (i.box.y / 1000) * img.h!, w: (i.box.w / 1000) * img.w!, h: (i.box.h / 1000) * img.h! }; });
+  r.items.forEach((i) => {
+    i.formality = Math.min(5, Math.max(1, Math.round(Number(i.formality) || 3)));
+    i.colors = (i.colors || []).slice(0, 4);
+    i.seasons = i.seasons || []; i.styles = i.styles || [];
+  });
   return r.items;
 }
 
