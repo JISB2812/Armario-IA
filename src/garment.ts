@@ -16,7 +16,7 @@ const NAMES: [string, number, number, number][] = [
   ["Mostaza", 200, 160, 40], ["Verde", 50, 150, 70], ["Verde oliva", 100, 105, 50], ["Verde oscuro", 25, 80, 50], ["Verde menta", 160, 220, 190],
   ["Celeste", 140, 190, 235], ["Azul", 40, 90, 200], ["Azul marino", 25, 35, 90], ["Turquesa", 40, 170, 170], ["Morado", 120, 60, 160],
   ["Lila", 190, 160, 220], ["Beige", 220, 200, 165], ["Crema", 245, 235, 210], ["Café", 110, 70, 40], ["Camel", 190, 140, 80],
-  ["Terracota", 190, 100, 70], ["Denim", 70, 100, 150], ["Denim claro", 150, 175, 205],
+  ["Terracota", 190, 100, 70], ["Denim", 70, 100, 150], ["Denim claro", 150, 175, 205], ["Taupe", 150, 135, 115], ["Arena", 215, 195, 160],
 ];
 export function colorName(hex: string): string {
   const h = normHex(hex) || "#808080";
@@ -26,15 +26,95 @@ export function colorName(hex: string): string {
   return best[0];
 }
 
-/** Mezcla colores medidos con los de la IA: hex siempre válido; conserva nombres de la IA si coinciden. */
+export const capitalize = (t: string) => { const x = t.trim(); return x ? x[0].toUpperCase() + x.slice(1).toLowerCase() : x; };
+
+/** Mezcla colores medidos con los de la IA: hex válido, nombres capitalizados y sin duplicados. */
 export function mergeColors(measured: { name: string; hex: string }[], ai: { name?: string; hex?: string }[] = []) {
-  const aiOk = ai.map((c) => ({ name: String(c?.name || ""), hex: normHex(c?.hex) })).filter((c) => c.hex) as { name: string; hex: string }[];
-  if (!measured.length) return aiOk.length ? aiOk : [{ name: "Sin definir", hex: "#808080" }];
+  const aiOk = ai.map((c) => ({ name: capitalize(String(c?.name || "")), hex: normHex(c?.hex) })).filter((c) => c.hex) as { name: string; hex: string }[];
+  const dedupe = (l: { name: string; hex: string }[]) => l.filter((c, i) => l.findIndex((o) => o.name.toLowerCase() === c.name.toLowerCase()) === i);
+  if (!measured.length) return aiOk.length ? dedupe(aiOk) : [{ name: "Sin definir", hex: "#808080" }];
   const dist = (a: string, b: string) => { const p = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16); return Math.hypot(p(a, 1) - p(b, 1), p(a, 3) - p(b, 3), p(a, 5) - p(b, 5)); };
-  return measured.map((m) => {
-    const near = aiOk.find((a) => dist(a.hex, m.hex) < 90 && a.name);
-    return { name: near?.name || m.name, hex: m.hex };
-  });
+  return dedupe(measured.map((m) => {
+    const near = aiOk.find((a) => dist(a.hex, m.hex) < 60 && a.name);
+    return { name: capitalize(near?.name || m.name), hex: m.hex };
+  }));
+}
+
+/** Elimina marcas de agua de cámara (logo rojo tipo Leica + textos) rellenando con la textura vecina. */
+export function removeWatermark(c: HTMLCanvasElement): boolean {
+  const W = c.width, H = c.height, g = c.getContext("2d", { willReadFrequently: true })!;
+  const d = g.getImageData(0, 0, W, H).data;
+  const red = new Uint8Array(W * H);
+  for (let p = 0; p < W * H; p++) { const r = d[p * 4], gg = d[p * 4 + 1], b = d[p * 4 + 2]; if (r > 170 && gg < 70 && b < 80 && r - gg > 110) red[p] = 1; }
+  const seen = new Uint8Array(W * H), q = new Int32Array(W * H);
+  let done = false;
+  for (let s0 = 0; s0 < W * H; s0++) {
+    if (!red[s0] || seen[s0]) continue;
+    let qh = 0, qt = 0, n = 0, x0 = W, y0 = H, x1 = 0, y1 = 0; q[qt++] = s0; seen[s0] = 1;
+    while (qh < qt) {
+      const p = q[qh++], x = p % W, y = (p / W) | 0; n++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const nb of [p - 1, p + 1, p - W, p + W]) if (nb >= 0 && nb < W * H && red[nb] && !seen[nb] && Math.abs((nb % W) - x) <= 1) { seen[nb] = 1; q[qt++] = nb; }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, mw = Math.max(W, H);
+    if (bw < mw * 0.015 || bw > mw * 0.1 || Math.abs(bw - bh) > bw * 0.3 || n / (bw * bh) < 0.55) continue;
+    let white = 0; // el logo lleva texto blanco dentro
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = (y * W + x) * 4; if (d[i] > 225 && d[i + 1] > 225 && d[i + 2] > 225) white++; }
+    if (white < bw * bh * 0.012) continue;
+    const bx0 = Math.max(0, Math.round(x0 + bw / 2 - bw * 3.8)), bx1 = Math.min(W, Math.round(x0 + bw / 2 + bw * 3.8));
+    const by0 = Math.max(0, Math.round(y0 - bh * 0.8)), by1 = Math.min(H, Math.round(y1 + bh * 3.6));
+    const hh = by1 - by0, ww = bx1 - bx0;
+    const above = by0 - hh >= 0, srcY = above ? by0 - hh : by1;
+    if (!above && by1 + hh > H) continue;
+    // copia el parche vecino (espejado verticalmente) con borde difuminado
+    const patch = g.getImageData(bx0, srcY, ww, hh), cur = g.getImageData(bx0, by0, ww, hh);
+    const f = Math.max(4, Math.round(hh * 0.12));
+    for (let y = 0; y < hh; y++) for (let x = 0; x < ww; x++) {
+      const sy = above ? hh - 1 - y : hh - 1 - y, i = (y * ww + x) * 4, j = (sy * ww + x) * 4;
+      const e = Math.min(1, Math.min(x, ww - 1 - x, y, hh - 1 - y) / f);
+      for (let k = 0; k < 3; k++) cur.data[i + k] = patch.data[j + k] * e + cur.data[i + k] * (1 - e);
+    }
+    g.putImageData(cur, bx0, by0);
+    done = true;
+  }
+  return done;
+}
+
+/**
+ * Quita de la máscara restos de fondo en el borde: píxeles de la franja exterior cuyo color no aparece en el
+ * núcleo de la prenda, solo si forman una región grande (así no se pierden puños o cuellos pequeños).
+ */
+function refineBand(m: Uint8Array, px: Uint8ClampedArray, W: number, H: number): Uint8Array {
+  const N = W * H, dist = new Float32Array(N);
+  for (let p = 0; p < N; p++) dist[p] = m[p] ? 1e6 : 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = y * W + x; if (!m[p]) continue; let v = dist[p]; if (x > 0) v = Math.min(v, dist[p - 1] + 1); if (y > 0) v = Math.min(v, dist[p - W] + 1); if (x === 0 || y === 0) v = Math.min(v, 1); dist[p] = v; }
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) { const p = y * W + x; if (!m[p]) continue; let v = dist[p]; if (x < W - 1) v = Math.min(v, dist[p + 1] + 1); if (y < H - 1) v = Math.min(v, dist[p + W] + 1); if (x === W - 1 || y === H - 1) v = Math.min(v, 1); dist[p] = v; }
+  let maxD = 0; for (let p = 0; p < N; p++) if (dist[p] < 1e6 && dist[p] > maxD) maxD = dist[p];
+  const core = Math.max(6, maxD * 0.45), band = Math.max(4, maxD * 0.35);
+  const bins = new Map<number, number>();
+  const key = (i: number) => ((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4);
+  let nc = 0;
+  for (let p = 0; p < N; p += 3) if (m[p] && dist[p] >= core) { const k = key(p * 4); bins.set(k, (bins.get(k) || 0) + 1); nc++; }
+  if (nc < 200) return m;
+  const known = [...bins.entries()].filter(([, c]) => c / nc > 0.002).map(([k]) => [(k >> 8) * 16 + 8, ((k >> 4) & 15) * 16 + 8, (k & 15) * 16 + 8]);
+  const cand = new Uint8Array(N); let area = 0;
+  for (let p = 0; p < N; p++) {
+    if (!m[p] || dist[p] >= band) continue; area++;
+    const i = p * 4; let ok = false;
+    for (const c of known) if ((c[0] - px[i]) ** 2 + (c[1] - px[i + 1]) ** 2 + (c[2] - px[i + 2]) ** 2 < 56 * 56) { ok = true; break; }
+    if (!ok) cand[p] = 1;
+  }
+  // solo regiones grandes de "color ajeno"
+  const lab = new Uint8Array(N), q = new Int32Array(N), out = Uint8Array.from(m);
+  let total = 0; for (let p = 0; p < N; p++) if (m[p]) total++;
+  for (let s0 = 0; s0 < N; s0++) {
+    if (!cand[s0] || lab[s0]) continue;
+    let qh = 0, qt = 0; q[qt++] = s0; lab[s0] = 1;
+    while (qh < qt) { const p = q[qh++], x = p % W; for (const nb of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, p - W, p + W]) if (nb >= 0 && nb < N && cand[nb] && !lab[nb]) { lab[nb] = 1; q[qt++] = nb; } }
+    if (qt > total * 0.015) for (let k = 0; k < qt; k++) out[q[k]] = 0;
+  }
+  void area;
+  return out;
 }
 
 /** Componente conectado de la máscara más relevante (grande y cercano al centro); rellena huecos. */
@@ -85,6 +165,7 @@ export async function cleanGarment(url: string, opts: { size?: number; pad?: num
   const src = document.createElement("canvas"); src.width = W; src.height = H;
   const sg = src.getContext("2d", { willReadFrequently: true })!;
   sg.drawImage(im, 0, 0, W, H);
+  try { removeWatermark(src); } catch (e) { console.warn("marca de agua", e); }
   const px = sg.getImageData(0, 0, W, H).data;
 
   let alpha: Float32Array | null = null, x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
@@ -93,7 +174,7 @@ export async function cleanGarment(url: string, opts: { size?: number; pad?: num
     const sal = await saliency(src);
     const bin = new Uint8Array(W * H);
     for (let p = 0; p < W * H; p++) bin[p] = sal[p] > 0.5 ? 1 : 0;
-    const main = mainComponent(bin, W, H);
+    const main = refineBand(mainComponent(bin, W, H), px, W, H);
     let n = 0, mx0 = W, my0 = H, mx1 = 0, my1 = 0;
     for (let p = 0; p < W * H; p++) if (main[p]) { n++; const x = p % W, y = (p / W) | 0; if (x < mx0) mx0 = x; if (x > mx1) mx1 = x; if (y < my0) my0 = y; if (y > my1) my1 = y; }
     if (n / (W * H) > 0.04) {
@@ -127,6 +208,25 @@ export async function cleanGarment(url: string, opts: { size?: number; pad?: num
   return { url: fin.toDataURL("image/jpeg", 0.93), colors, segmented: !!alpha };
 }
 
+type Rgb = { r: number; g: number; b: number };
+function hsl({ r, g, b }: Rgb) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: h * 60, s: sat, l };
+}
+/** Mismo tono: cercanos en RGB, o mismo matiz/saturación con distinta luminosidad (sombras y pliegues). */
+function sameTone(a: Rgb, b: Rgb) {
+  if ((a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2 < 60 ** 2) return true;
+  const x = hsl(a), y = hsl(b);
+  if (x.l < 0.16 || y.l < 0.16 || x.l > 0.92 || y.l > 0.92) return x.l < 0.16 && y.l < 0.16;
+  const dh = Math.min(Math.abs(x.h - y.h), 360 - Math.abs(x.h - y.h));
+  const neutral = x.s < 0.12 && y.s < 0.12;
+  return Math.abs(x.l - y.l) < 0.3 && Math.abs(x.s - y.s) < 0.25 && (neutral || (dh < 22 && x.s > 0.12 && y.s > 0.12));
+}
+
 function measureColors(px: Uint8ClampedArray, W: number, H: number, alpha: Float32Array | null, max = 3) {
   const bins = new Map<number, [number, number, number, number]>();
   let total = 0;
@@ -144,11 +244,14 @@ function measureColors(px: Uint8ClampedArray, W: number, H: number, alpha: Float
   const list = [...bins.values()].map((e) => ({ n: e[0], r: e[1] / e[0], g: e[2] / e[0], b: e[3] / e[0] })).sort((a, b) => b.n - a.n);
   const outc: { n: number; r: number; g: number; b: number }[] = [];
   for (const e of list) {
-    const m = outc.find((o) => (o.r - e.r) ** 2 + (o.g - e.g) ** 2 + (o.b - e.b) ** 2 < 45 ** 2);
+    const m = outc.find((o) => sameTone(o, e));
     if (m) { const t = m.n + e.n; m.r = (m.r * m.n + e.r * e.n) / t; m.g = (m.g * m.n + e.g * e.n) / t; m.b = (m.b * m.n + e.b * e.n) / t; m.n = t; } else outc.push({ ...e });
   }
+  // segunda pasada: fusiona tonos que quedaron separados tras promediar
+  for (let a = 0; a < outc.length; a++) for (let b = outc.length - 1; b > a; b--) if (sameTone(outc[a], outc[b])) { const x = outc[a], y = outc[b], t = x.n + y.n; x.r = (x.r * x.n + y.r * y.n) / t; x.g = (x.g * x.n + y.g * y.n) / t; x.b = (x.b * x.n + y.b * y.n) / t; x.n = t; outc.splice(b, 1); }
   outc.sort((a, b) => b.n - a.n);
-  return outc.filter((o, i) => i === 0 || o.n / total >= 0.15).slice(0, max).map((o) => { const hex = toHex(o.r, o.g, o.b); return { name: colorName(hex), hex }; });
+  const seenN = new Set<string>();
+  return outc.filter((o, i) => i === 0 || o.n / total >= 0.18).map((o) => { const hex = toHex(o.r, o.g, o.b); return { n: o.n, hex, name: colorName(hex) }; }).filter((o) => !seenN.has(o.name) && seenN.add(o.name)).slice(0, max).map((o) => ({ name: o.name, hex: o.hex }));
 }
 
 /** Corrige/normaliza lo que devuelve la IA para que nunca rompa el guardado. */
