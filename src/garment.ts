@@ -1,5 +1,5 @@
 // Procesado local de prendas: recorte, fondo blanco, centrado/escala y colores medidos.
-import { loadImg } from "./vision";
+const loadImg = (url: string) => new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
 
 export const isHex = (s: unknown): s is string => typeof s === "string" && /^#[0-9a-f]{6}$/i.test(s);
 export function normHex(s: unknown): string | null {
