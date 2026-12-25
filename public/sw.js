@@ -9,7 +9,7 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
-  const immutable = /\/(assets|models|wasm|icons)\//.test(url.pathname);
+  const immutable = /\/(assets|models|wasm|ort|icons)\//.test(url.pathname);
   if (immutable) {
     e.respondWith(
       caches.open(CACHE).then(async (c) => {

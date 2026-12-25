@@ -369,10 +369,8 @@ async function reviewDetected(src: string, imgW: number, imgH: number, found: Aw
   const crops = await Promise.all(found.map(async (f) => {
     const box = sanitizeBox(f.box, imgW, imgH);
     const raw = await crop(src, box, 0.05, 1600);
-    let clean = raw;
-    try { clean = await G.cleanGarment(raw); } catch {}
-    try { const m = await G.dominantColors(clean); f.colors = G.mergeColors(m, f.colors); } catch { f.colors = G.mergeColors([], f.colors); }
-    return clean;
+    try { const r = await G.cleanGarment(raw); f.colors = G.mergeColors(r.colors, f.colors); return r.url; }
+    catch { f.colors = G.mergeColors([], f.colors); return raw; }
   }));
   return new Promise((res) => {
     const m = modal(`<h2>Detecté ${found.length} prenda(s)</h2><p class="small mut">Desmarca las que no quieras y corrige nombres si hace falta.</p>
@@ -429,7 +427,7 @@ function itemModal(i: Item) {
   $("#addCol", m).onclick = () => { cols.push({ name: "Gris", hex: "#808080" }); drawCols(); };
   const seasons = new Set(i.seasons);
   $$("#seas .chip", m).forEach((el) => (el.onclick = () => { const t = (el as HTMLElement).dataset.t!; seasons.has(t) ? seasons.delete(t) : seasons.add(t); el.classList.toggle("on"); }));
-  const setImg = async (url: string) => { i.img = url; (m.querySelector("img") as HTMLImageElement).src = url; const mc = await G.dominantColors(url).catch(() => []); if (mc.length) { cols = G.mergeColors(mc, cols); drawCols(); } };
+  const setImg = async (r: G.Cleaned) => { i.img = r.url; (m.querySelector("img") as HTMLImageElement).src = r.url; if (r.colors.length) { cols = G.mergeColors(r.colors, []); drawCols(); } if (!r.segmented) toast("No pude separar el fondo; dejé la foto sin cambios"); };
   $("#cln", m).onclick = () => guard(null, "", async () => { await setImg(await G.cleanGarment(i.img)); toast("Fondo limpiado"); });
   $("#rep", m).onclick = async () => { const [f] = await pickFiles(); if (!f) return; await guard(null, "", async () => { const im = await fileToImage(f, 1600, 0.92); await setImg(await G.cleanGarment(im.url)); toast("Foto reemplazada"); }); };
   $("#sv", m).onclick = async () => {
