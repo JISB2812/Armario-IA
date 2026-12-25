@@ -23,10 +23,16 @@ type State = "off" | "out" | "ok" | "sync" | "err";
 let stateCb: (s: State, msg?: string) => void = () => {};
 export const onSyncState = (f: typeof stateCb) => (stateCb = f);
 
-export function supa() {
+// Valores por defecto en compilación (opcional): VITE_SUPABASE_URL / VITE_SUPABASE_KEY. Los ajustes del usuario tienen prioridad.
+const ENV = (import.meta as any).env || {};
+export function supaConf() {
   const s = settings();
-  if (!s.sbUrl || !s.sbKey) return null;
-  if (!sb) sb = createClient(s.sbUrl, s.sbKey, { auth: { persistSession: true, autoRefreshToken: true } });
+  return { url: s.sbUrl || ENV.VITE_SUPABASE_URL || "", key: s.sbKey || ENV.VITE_SUPABASE_KEY || "" };
+}
+export function supa() {
+  const { url, key } = supaConf();
+  if (!url || !key) return null;
+  if (!sb) sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
   return sb;
 }
 export function resetClient() { sb = null; }
@@ -44,6 +50,23 @@ export async function signIn(email: string, password: string, create: boolean) {
   if (create && !r.data.session) return "confirm";
   await syncNow();
   return "ok";
+}
+export async function signInGoogle() {
+  const c = supa();
+  if (!c) throw new Error("Configura URL y anon key de Supabase");
+  const { error } = await c.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+  if (error) throw error;
+}
+export async function resetPassword(email: string) {
+  const c = supa();
+  if (!c) throw new Error("Configura URL y anon key de Supabase");
+  if (!email) throw new Error("Escribe tu correo");
+  const { error } = await c.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  if (error) throw error;
+}
+// Al volver de Google / enlace de correo: sincroniza en cuanto hay sesión.
+export function watchAuth() {
+  supa()?.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN") { syncNow().catch(() => {}); window.dispatchEvent(new Event("armario-synced")); } });
 }
 export async function signOut() { await supa()?.auth.signOut(); stateCb("out"); }
 
@@ -103,6 +126,7 @@ export async function syncNow(): Promise<string> {
 let fails = 0;
 const trySync = () => syncNow().then(() => { fails = 0; }).catch(() => { fails++; });
 export function startAutoSync() {
+  watchAuth();
   // Los cambios hechos sin conexión quedan pendientes (se envía todo lo posterior al último sync) y se reintentan al volver la red.
   window.addEventListener("online", () => { fails = 0; trySync(); });
   onChange(() => { clearTimeout(timer); timer = setTimeout(trySync, 2500); });
