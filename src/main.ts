@@ -13,7 +13,7 @@ const scanBody = async (...a: Parameters<V["scanBody"]>) => (await vis()).scanBo
 const scanFace = async (...a: Parameters<V["scanFace"]>) => (await vis()).scanFace(...a);
 const sampleColors = async (...a: Parameters<V["sampleColors"]>) => (await vis()).sampleColors(...a);
 import { previewHair, tryOnOutfit } from "./gen";
-import { SETUP_SQL, signIn, signOut, syncNow, session, startAutoSync, onSyncState, resetClient } from "./sync";
+import { SETUP_SQL, signInGoogle, resetPassword, supaConf, signIn, signOut, syncNow, session, startAutoSync, onSyncState, resetClient } from "./sync";
 
 declare const __APP_VERSION__: string;
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -631,12 +631,12 @@ async function ajustes() {
     <button class="btn sec" id="sv2" style="margin-top:10px">Guardar</button>
   </div>
   <div class="card"><h3>Sincronización APK ↔ Chrome</h3>
-    <p class="small mut">Tus datos viven en cada dispositivo. Para sincronizarlos entre el celular y Chrome usa tu propio proyecto gratuito de <a target="_blank" rel="noopener" href="https://supabase.com/dashboard">Supabase</a>: crea un proyecto, pega este SQL en <i>SQL Editor</i> y copia la <i>Project URL</i> y la <i>anon/publishable key</i> (Project Settings → API). Usa el mismo correo en ambos dispositivos.</p>
+    <p class="small mut">Tus datos viven en cada dispositivo. Para sincronizarlos entre el celular y Chrome usa tu propio proyecto gratuito de <a target="_blank" rel="noopener" href="https://supabase.com/dashboard">Supabase</a>: crea un proyecto, pega este SQL en <i>SQL Editor</i> y copia la <i>Project URL</i> y la <i>anon/publishable key</i> (Project Settings → API). Usa la misma cuenta (correo o Google) en ambos dispositivos. Para Google: Authentication → Providers → Google, y en Authentication → URL Configuration agrega <code>https://jisb2812.github.io/Armario-IA/</code> como Site URL y Redirect URL.</p>
     <details><summary class="small">Ver SQL</summary><textarea readonly style="min-height:180px;font-family:monospace;font-size:12px">${esc(SETUP_SQL)}</textarea></details>
-    <label>Project URL</label><input id="su" value="${esc(s.sbUrl)}" placeholder="https://xxxx.supabase.co">
-    <label>Anon / publishable key</label><input id="sk" value="${esc(s.sbKey)}">
+    <label>Project URL</label><input id="su" value="${esc(s.sbUrl || supaConf().url)}" placeholder="https://xxxx.supabase.co">
+    <label>Anon / publishable key</label><input id="sk" value="${esc(s.sbKey || supaConf().key)}">
     <button class="btn sec" id="sv3" style="margin-top:10px">Guardar conexión</button>
-    <div id="acct" style="margin-top:12px">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div>` : s.sbUrl ? `<label>Correo</label><input id="em" type="email"><label>Contraseña</label><input id="pw" type="password"><div class="row" style="margin-top:10px"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div>` : ""}</div>
+    <div id="acct" style="margin-top:12px">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div>` : supaConf().url ? `<button class="btn wide" id="gg">Continuar con Google</button><p class="small mut" style="text-align:center">o con correo</p><label>Correo</label><input id="em" type="email" autocomplete="email"><label>Contraseña</label><input id="pw" type="password" autocomplete="current-password"><div class="row" style="margin-top:10px"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div><button class="btn ghost sm" id="rp">Olvidé mi contraseña</button>` : ""}</div>
   </div>
   <div class="card"><h3>Respaldo</h3><p class="small mut">Tus fotos y datos viven solo en este dispositivo. Haz un respaldo de vez en cuando.${lastBackup ? ` Último respaldo: ${esc(lastBackup)}.` : " Aún no has hecho uno."}</p><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div><p class="small mut" id="stor"></p></div>
   <div class="card"><h3>Privacidad y datos</h3><p class="small mut">Las API keys nunca se incluyen en el respaldo ni se sincronizan. Puedes borrar todo lo guardado en este dispositivo (prendas, outfits, fotos y ajustes).</p><button class="btn bad sm" id="wipe">🗑 Borrar todos mis datos</button></div></details>
@@ -661,6 +661,8 @@ async function ajustes() {
     toast(r === "confirm" ? "Revisa tu correo para confirmar la cuenta y luego entra" : "✅ Conectado y sincronizado", 4000);
     ajustes();
   });
+  $("#gg") && ($("#gg").onclick = () => guard(null, "", signInGoogle));
+  $("#rp") && ($("#rp").onclick = () => guard(null, "", async () => { await resetPassword($<HTMLInputElement>("#em").value.trim()); toast("Te enviamos un enlace al correo", 4000); }));
   $("#li") && ($("#li").onclick = () => auth(false));
   $("#su2") && ($("#su2").onclick = () => auth(true));
   $("#sn") && ($("#sn").onclick = () => guard(null, "", async () => toast("Sincronizado " + (await syncNow()))));
