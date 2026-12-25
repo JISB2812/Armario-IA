@@ -29,6 +29,9 @@ const P: Record<string, string> = {
   shoes: '<path d="M3 15l5-1 3-5 3 3 7 1v4H3z"/>',
   accessory: '<circle cx="12" cy="14" r="6"/><path d="M12 8V4M10 4h4"/>',
   bag: '<path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 016 0v2"/>',
+  sleepwear: '<path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/>',
+  underwear: '<path d="M4 6h16l-2 6-3 6-3-5-3 5-3-6z"/>',
+  clipboard: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/>',
   other: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
   all: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
 };

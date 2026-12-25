@@ -21,7 +21,13 @@ export type Item = Rec & {
   wornCount: number;
   lastWorn?: number;
   favorite?: boolean;
+  condition?: string; // excelente | buena | desgastada | manchada | deteriorada
+  conditionNote?: string;
+  usage?: "salir" | "casa"; // para salir o solo para andar en la casa
 };
+
+export type InvSnap = { t: number; total: number; salir: number; casa: number; replace: number; byCat: Record<string, number>; missing: string[]; discard: string[] };
+export type Inventory = Rec & { snaps: InvSnap[] };
 
 export type Outfit = Rec & {
   title: string;
