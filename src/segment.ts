@@ -14,8 +14,14 @@ function session() {
 }
 
 /** Probabilidad de "objeto principal" por píxel, a la resolución de `src` (Float32Array w*h, 0..1). */
-export async function saliency(src: HTMLCanvasElement): Promise<Float32Array> {
+export async function saliency(orig: HTMLCanvasElement): Promise<Float32Array> {
   const s = await session();
+  // margen de 12% neutro: una prenda que toca el borde no se "extiende" al infinito
+  const m = Math.round(Math.max(orig.width, orig.height) * 0.12);
+  const src = document.createElement("canvas"); src.width = orig.width + 2 * m; src.height = orig.height + 2 * m;
+  const pg = src.getContext("2d")!, ow = orig.width, oh = orig.height;
+  pg.fillStyle = "#ffffff"; pg.fillRect(0, 0, src.width, src.height);
+  pg.drawImage(orig, m, m);
   const c = document.createElement("canvas"); c.width = S; c.height = S;
   const g = c.getContext("2d", { willReadFrequently: true })!;
   g.imageSmoothingQuality = "high";
@@ -39,7 +45,7 @@ export async function saliency(src: HTMLCanvasElement): Promise<Float32Array> {
   bg.imageSmoothingQuality = "high";
   bg.drawImage(small, 0, 0, W, H);
   const bd = bg.getImageData(0, 0, W, H).data;
-  const res = new Float32Array(W * H);
-  for (let i = 0; i < W * H; i++) res[i] = bd[i * 4] / 255;
+  const res = new Float32Array(ow * oh);
+  for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) res[y * ow + x] = bd[((y + m) * W + x + m) * 4] / 255;
   return res;
 }
