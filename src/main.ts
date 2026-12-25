@@ -309,7 +309,7 @@ async function armario() {
     [...items].sort(sorters[sortBy]).filter((i) => (catFilter === "all" || (catFilter === "fav" ? i.favorite : i.category === catFilter)) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
       const d = document.createElement("div");
       d.className = "item";
-      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" alt="${esc(i.name)}">${i.wornCount ? `<span class="tag">${icon("check", 12)}${i.wornCount}</span>` : ""}<div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
+      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" decoding="async" alt="${esc(i.name)}"><span class="cat">${AI.CAT_ES[i.category] || ""}</span>${i.wornCount ? `<span class="tag">${icon("check", 12)}${i.wornCount}</span>` : ""}<div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
       d.onclick = () => itemModal(i);
       g.appendChild(d);
     });
@@ -326,17 +326,40 @@ async function armario() {
     const files = await pickFiles({ multiple: true });
     if (!files.length) return;
     const out = $("#scanOut");
-    let n = 0;
-    for (const [k, f] of files.entries()) {
-      await guard(out, `Analizando foto ${k + 1}/${files.length} con IA…`, async () => {
-        const img = await fileToImage(f, 1600, 0.92);
-        const found = await AI.detectItems(img);
-        if (!found.length) throw new Error("No encontré prendas en la foto.");
-        n += await reviewDetected(img.url, img.w, img.h, found);
-        out.innerHTML = "";
-      });
-    }
-    if (n) { toast(`${n} prenda(s) agregada(s)`); armario(); }
+    type St = { f: File; s: "wait" | "run" | "ok" | "err" | "skip"; msg: string };
+    const q: St[] = files.map((f) => ({ f, s: "wait", msg: "En cola" }));
+    let n = 0, cancelled = false;
+    const paint = () => {
+      const done = q.filter((x) => x.s === "ok" || x.s === "skip").length;
+      out.innerHTML = `<div class="card queue"><div class="row sb"><b>Analizando ${done}/${q.length}</b>${q.some((x) => x.s === "wait" || x.s === "run") ? `<button class="btn sec sm" id="qc">Cancelar</button>` : `<button class="btn sec sm" id="qx">Cerrar</button>`}</div>
+      <div class="qbar" aria-hidden="true"><i style="width:${Math.round((done / q.length) * 100)}%"></i></div>
+      <ul class="qlist">${q.map((x, k) => `<li class="${x.s}"><span class="qi">${x.s === "run" ? `<span class="spin"></span>` : x.s === "ok" ? "✓" : x.s === "err" ? "!" : x.s === "skip" ? "–" : "·"}</span><span class="qn">${esc(x.f.name || `Foto ${k + 1}`)}</span><span class="small mut">${esc(x.msg)}</span>${x.s === "err" ? `<button class="btn sec sm" data-r="${k}">Reintentar</button>` : ""}</li>`).join("")}</ul></div>`;
+      const c = out.querySelector<HTMLElement>("#qc"); if (c) c.onclick = () => { cancelled = true; q.forEach((x) => { if (x.s === "wait") { x.s = "skip"; x.msg = "Cancelada"; } }); paint(); };
+      const x = out.querySelector<HTMLElement>("#qx"); if (x) x.onclick = () => { armario(); };
+      out.querySelectorAll<HTMLElement>("[data-r]").forEach((b) => (b.onclick = async () => { const it = q[Number(b.dataset.r)]; it.s = "wait"; it.msg = "En cola"; cancelled = false; await run(); }));
+    };
+    const one = async (it: St) => {
+      it.s = "run"; it.msg = "Analizando con IA…"; paint();
+      try {
+        const img = await fileToImage(it.f, 1600, 0.92);
+        // la IA ve una versión de ~1024 px (más rápido y barato); las cajas se reescalan a la foto completa
+        const small = await fileToImage(it.f, 1024, 0.85);
+        const found = await AI.detectItems(small);
+        if (!found.length) throw new Error("No encontré prendas. Prueba con más luz y fondo liso.");
+        const k = img.w / small.w;
+        found.forEach((f) => { f.box = { x: f.box.x * k, y: f.box.y * k, w: f.box.w * k, h: f.box.h * k }; });
+        it.msg = "Revisa y guarda…"; paint();
+        const added = await reviewDetected(img.url, img.w, img.h, found);
+        n += added; it.s = "ok"; it.msg = added ? `${added} prenda(s) guardada(s)` : "Descartada";
+      } catch (e: any) { console.error(e); it.s = "err"; it.msg = friendlyError(e, navigator.onLine); }
+      paint();
+    };
+    const run = async () => {
+      for (const it of q) { if (cancelled) break; if (it.s === "wait") await one(it); }
+      if (n) { toast(`${n} prenda(s) agregada(s)`); n = 0; if (!q.some((x) => x.s === "err")) { await armario(); return; } }
+    };
+    paint();
+    await run();
   };
   $("#addC").onclick = () => add(false);
   if (pendingAdd) { pendingAdd = false; add(false); }
