@@ -138,8 +138,13 @@ export async function userContext(): Promise<string> {
 }
 
 // ---------- wardrobe scan ----------
-export const CATS = ["top", "bottom", "outerwear", "dress", "shoes", "accessory", "bag", "other"] as const;
-export const CAT_ES: Record<string, string> = { top: "Parte de arriba", bottom: "Parte de abajo", outerwear: "Abrigo / chaqueta", dress: "Vestido / enterito", shoes: "Calzado", accessory: "Accesorio", bag: "Bolso / mochila", other: "Otro" };
+export const CATS = ["top", "bottom", "outerwear", "dress", "shoes", "accessory", "bag", "sleepwear", "underwear", "other"] as const;
+export const CAT_ES: Record<string, string> = { top: "Parte de arriba", bottom: "Parte de abajo", outerwear: "Abrigo / chaqueta", dress: "Vestido / enterito", shoes: "Calzado", accessory: "Accesorio", bag: "Bolso / mochila", sleepwear: "Pijama / dormir", underwear: "Ropa interior", other: "Otro" };
+export const CONDITIONS = ["excelente", "buena", "desgastada", "manchada", "deteriorada"] as const;
+export const COND_ES: Record<string, string> = { excelente: "Excelente", buena: "Buena", desgastada: "Desgastada", manchada: "Manchada / sucia", deteriorada: "Deteriorada" };
+/** Fuera de los outfits para salir: ropa de casa, pijamas y ropa interior. */
+export const forOutfits = (i: Item) => i.usage !== "casa" && i.category !== "sleepwear" && i.category !== "underwear";
+export const defaultUsage = (category: string, condition?: string): "salir" | "casa" => (category === "sleepwear" || condition === "manchada" || condition === "deteriorada" ? "casa" : "salir");
 const ItemSchema = z.object({
   name: z.string().describe("Nombre corto y descriptivo, ej: 'Camisa oxford celeste'"),
   category: z.enum(CATS),
@@ -152,6 +157,9 @@ const ItemSchema = z.object({
   seasons: z.array(z.enum(["primavera", "verano", "otoño", "invierno"])),
   styles: z.array(z.string()).describe("estilos: casual, smart casual, streetwear, minimalista, deportivo, formal, etc."),
   notes: z.string().describe("detalles útiles para combinar"),
+  condition: z.enum(CONDITIONS).describe("estado visible: excelente (como nueva), buena, desgastada (pilling, descolorida, estirada), manchada (manchas o suciedad visibles), deteriorada (rota, agujeros, deshilachada)"),
+  conditionNote: z.string().describe("qué defecto se ve (vacío si ninguno)"),
+  usage: z.enum(["salir", "casa"]).describe("'casa' si está manchada, deteriorada o muy gastada, o es pijama/ropa de dormir; si no, 'salir'"),
   box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).describe("bounding box en píxeles de la imagen"),
 });
 export async function detectItems(img: Img) {
@@ -164,13 +172,17 @@ async function detectItemsOnce(img: Img) {
     : `su bounding box en píxeles absolutos de esta imagen de ${img.w}x${img.h} px (x,y = esquina superior izquierda)`;
   const r = await ask(z.object({ items: z.array(ItemSchema) }), [
     imgBlock(img.url),
-    { type: "text", text: `Identifica CADA prenda, calzado o accesorio visible (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Da UN solo elemento por prenda (nunca juntes varias prendas en una entrada) y un bounding box AJUSTADO a esa prenda, sin incluir cama, piso, muebles ni otras prendas. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
+    { type: "text", text: `Identifica CADA prenda, calzado, pijama, ropa interior o accesorio visible. Evalúa también su estado (manchas, suciedad, desgaste, roturas) (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Da UN solo elemento por prenda (nunca juntes varias prendas en una entrada) y un bounding box AJUSTADO a esa prenda, sin incluir cama, piso, muebles ni otras prendas. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
   ], "medium");
   if (gem && img.w && img.h) r.items.forEach((i) => { i.box = { x: (i.box.x / 1000) * img.w!, y: (i.box.y / 1000) * img.h!, w: (i.box.w / 1000) * img.w!, h: (i.box.h / 1000) * img.h! }; });
   r.items.forEach((i) => {
     i.formality = Math.min(5, Math.max(1, Math.round(Number(i.formality) || 3)));
     i.colors = (i.colors || []).slice(0, 4);
     i.seasons = i.seasons || []; i.styles = i.styles || [];
+    if (!(CONDITIONS as readonly string[]).includes(i.condition)) i.condition = "buena";
+    i.conditionNote = i.conditionNote || "";
+    if (i.usage !== "salir" && i.usage !== "casa") i.usage = defaultUsage(i.category, i.condition);
+    if (i.condition === "manchada" || i.condition === "deteriorada" || i.category === "sleepwear") i.usage = "casa";
   });
   return r.items;
 }
@@ -213,11 +225,11 @@ const OutfitSchema = z.object({
   wardrobeGaps: z.array(z.string()).describe("compras más rentables para multiplicar combinaciones"),
 });
 export function wardrobeText(items: Item[]) {
-  return items.map((i) => `${i.id} | ${i.name} | ${i.category}/${i.subcategory} | colores: ${i.colors.map((c) => c.name + " " + c.hex).join(", ")} | ${i.pattern} | ${i.material} | ${i.fit} | formalidad ${i.formality} | ${i.seasons.join("/")} | ${i.styles.join(", ")} | usado ${i.wornCount}x${i.favorite ? " | FAVORITA" : ""}`).join("\n");
+  return items.map((i) => `${i.id} | ${i.name} | ${i.category}/${i.subcategory} | colores: ${i.colors.map((c) => c.name + " " + c.hex).join(", ")} | ${i.pattern} | ${i.material} | ${i.fit} | formalidad ${i.formality} | ${i.seasons.join("/")} | ${i.styles.join(", ")} | usado ${i.wornCount}x | estado ${i.condition || "buena"} | uso ${i.usage || "salir"}${i.favorite ? " | FAVORITA" : ""}`).join("\n");
 }
 export async function suggestOutfits(req: { occasion: string; weather: string; mood: string; count: number; mustInclude?: Item[] }) {
-  const items = await all<Item>("items");
-  if (items.length < 2) throw new Error("Agrega al menos 2 prendas a tu armario primero.");
+  const items = (await all<Item>("items")).filter(forOutfits);
+  if (items.length < 2) throw new Error("Necesitas al menos 2 prendas para salir (las de casa, pijamas y ropa interior no entran en los outfits).");
   const ctx = await userContext();
   const recent = (await all<Outfit>("outfits")).filter((o) => o.worn?.length).slice(0, 10);
   const r = await ask(OutfitSchema, [{ type: "text", text: `ARMARIO (id | nombre | categoría | colores | patrón | material | calce | formalidad | temporadas | estilos | uso):
@@ -248,7 +260,7 @@ const StyleSchema = z.object({
   })),
 });
 export async function suggestStyles(focus: string) {
-  const items = await all<Item>("items");
+  const items = (await all<Item>("items")).filter(forOutfits);
   return ask(StyleSchema, [{ type: "text", text: `ARMARIO:\n${wardrobeText(items) || "(vacío)"}\n\n${await userContext()}\n\nPropón 4 estilos personales que le favorezcan${focus ? ` (enfoque: ${focus})` : ""}, aprovechando lo que ya tiene y lo que le queda bien según su cuerpo y colorimetría.` }], "high");
 }
 
@@ -297,4 +309,34 @@ export async function testKey() {
   if (s.provider !== "claude") { await askGemini(z.object({ ok: z.boolean() }), [{ type: "text", text: "Responde con ok=true" }], SYSTEM); return "ok"; }
   await claudeClient().messages.create({ model: s.model || "claude-opus-5-5", max_tokens: 64, output_config: { effort: "low" }, messages: [{ role: "user", content: "Responde solo: OK" }] } as any);
   return "ok";
+}
+
+
+// ---------- estado de prendas e inventario ----------
+const CondSchema = z.object({ items: z.array(z.object({ id: z.string(), condition: z.enum(CONDITIONS), conditionNote: z.string(), usage: z.enum(["salir", "casa"]) })) });
+/** Evalúa el estado de hasta 6 prendas ya guardadas a partir de su foto. */
+export async function assessConditions(batch: Item[]) {
+  const content: any[] = [];
+  batch.forEach((i) => { content.push({ type: "text", text: `Prenda id=${i.id} (${i.name}):` }); content.push(imgBlock(i.img)); });
+  content.push({ type: "text", text: "Para cada prenda evalúa el estado visible (excelente, buena, desgastada, manchada, deteriorada), el defecto concreto si lo hay y si sirve para 'salir' o solo para 'casa' (manchada, deteriorada, muy gastada o pijama). Usa EXACTAMENTE los ids dados." });
+  const r = await ask(CondSchema, content, "low");
+  const ids = new Set(batch.map((b) => b.id));
+  return r.items.filter((x) => ids.has(x.id));
+}
+
+const InvSchema = z.object({
+  summary: z.string().describe("2-3 frases sobre el estado general del armario"),
+  replace: z.array(z.object({ itemId: z.string(), reason: z.string() })).describe("prendas que conviene reemplazar pronto (desgastadas, estiradas, ropa interior/pijamas viejos)"),
+  discard: z.array(z.object({ itemId: z.string(), reason: z.string() })).describe("prendas para botar o donar (deterioradas o sin uso útil)"),
+  missing: z.array(z.object({ item: z.string(), category: z.string(), why: z.string(), priority: z.enum(["alta", "media", "baja"]) })).describe("lo que falta para tener un armario completo y versátil"),
+});
+export async function inventoryReview() {
+  const items = await all<Item>("items");
+  if (!items.length) throw new Error("Agrega prendas a tu armario primero.");
+  const counts = CATS.map((c) => `${CAT_ES[c]}: ${items.filter((i) => i.category === c).length}`).join(", ");
+  const r = await ask(InvSchema, [{ type: "text", text: `INVENTARIO COMPLETO (id | nombre | categoría | colores | ... | estado | uso):\n${wardrobeText(items)}\n\nCONTEO: ${counts}\n\n${await userContext()}\n\nHaz una revisión de inventario: qué conviene reemplazar, qué botar o donar, y qué falta (considera ropa interior y pijamas: cantidad razonable para una semana, básicos, calzado, abrigo, ropa de casa). Sé concreto y priorizado; no inventes ids.` }], "medium");
+  const ids = new Set(items.map((i) => i.id));
+  r.replace = r.replace.filter((x) => ids.has(x.itemId));
+  r.discard = r.discard.filter((x) => ids.has(x.itemId));
+  return r;
 }
