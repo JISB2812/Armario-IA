@@ -295,14 +295,16 @@ let sleepSub: "all" | AI.SleepKind = "all";
 let sortBy = "recent";
 async function armario() {
   const items = await all<Item>("items");
-  const cats = ["all", ...(items.some((i) => i.favorite) ? ["fav"] : []), ...(items.some((i) => i.usage === "casa") ? ["casa"] : []), ...AI.CATS.filter((c) => items.some((i) => i.category === c))];
+  const cats = ["all", ...(items.some((i) => i.favorite) ? ["fav"] : []), ...(items.some((i) => i.review) ? ["rev"] : []), ...(items.some((i) => i.usage === "casa") ? ["casa"] : []), ...AI.CATS.filter((c) => items.some((i) => i.category === c))];
   if (!cats.includes(catFilter)) catFilter = "all";
   app.innerHTML = `
   <div class="row sb"><h1>Armario</h1><span class="pill acc">${items.length} prendas</span></div>
   <p class="sub">Fotografía varias prendas juntas: la IA las separa, cataloga y evalúa su estado. <a href="#/inventario">Ver inventario →</a></p>
+  <label class="row" style="margin:0 0 8px;gap:8px;font-weight:500"><input type="checkbox" id="auto" style="width:auto;min-height:0" ${localStorage.getItem("armario-auto") === "1" ? "checked" : ""}> Guardar todo automáticamente (las dudosas quedan "por revisar")</label>
   <button class="btn fab" id="addC">${icon("plus")} Agregar ropa</button>
   <div class="row" style="flex-wrap:nowrap"><input id="q" type="search" aria-label="Buscar prendas" placeholder="Buscar prendas…" style="flex:1"><select id="so" aria-label="Ordenar" style="width:auto;flex:none">${[["recent", "Recientes"], ["worn", "Más usadas"], ["old", "Menos usadas"], ["name", "A–Z"]].map(([v, l]) => `<option value="${v}" ${sortBy === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-  <div class="chips" role="tablist">${cats.map((c) => `<span class="chip ${catFilter === c ? "on" : ""}" role="tab" tabindex="0" aria-selected="${catFilter === c}" data-c="${c}">${icon(c === "fav" ? "heart" : c === "casa" ? "home" : c, 16)}${c === "all" ? "Todo" : c === "fav" ? "Favoritas" : c === "casa" ? "Para la casa" : AI.CAT_ES[c]}</span>`).join("")}</div>
+  <div class="chips" role="tablist">${cats.map((c) => `<span class="chip ${catFilter === c ? "on" : ""}" role="tab" tabindex="0" aria-selected="${catFilter === c}" data-c="${c}">${icon(c === "fav" ? "heart" : c === "casa" ? "home" : c === "rev" ? "check" : c, 16)}${c === "all" ? "Todo" : c === "fav" ? "Favoritas" : c === "rev" ? "Por revisar (" + items.filter((i) => i.review).length + ")" : c === "casa" ? "Para la casa" : AI.CAT_ES[c]}</span>`).join("")}</div>
+  ${catFilter === "rev" ? `<button class="btn sec sm" id="revAll" style="margin-bottom:8px">Marcar todas como revisadas</button>` : ""}
   ${catFilter === "sleepwear" ? `<div class="chips" role="tablist" aria-label="Tipo de pijama">${(["all", "polera", "pantalon", "conjunto", "otro"] as const).filter((k) => k === "all" || items.some((i) => i.category === "sleepwear" && AI.sleepKind(i) === k)).map((k) => `<span class="chip small ${sleepSub === k ? "on" : ""}" role="tab" tabindex="0" aria-selected="${sleepSub === k}" data-s="${k}">${k === "all" ? "Todos" : AI.SLEEP_ES[k] + " (" + items.filter((i) => i.category === "sleepwear" && AI.sleepKind(i) === k).length + ")"}</span>`).join("")}</div>` : ""}
   <div id="scanOut"></div>
   <div class="grid" id="grid" style="margin-top:10px"></div>`;
@@ -311,10 +313,10 @@ async function armario() {
     const g = $("#grid");
     g.innerHTML = "";
     const sorters: Record<string, (a: Item, b: Item) => number> = { recent: () => 0, worn: (a, b) => b.wornCount - a.wornCount, old: (a, b) => (a.lastWorn ?? 0) - (b.lastWorn ?? 0) || a.wornCount - b.wornCount, name: (a, b) => a.name.localeCompare(b.name, "es") };
-    [...items].sort(sorters[sortBy]).filter((i) => (catFilter === "all" || (catFilter === "fav" ? i.favorite : catFilter === "casa" ? i.usage === "casa" : i.category === catFilter)) && (catFilter !== "sleepwear" || sleepSub === "all" || AI.sleepKind(i) === sleepSub) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
+    [...items].sort(sorters[sortBy]).filter((i) => (catFilter === "all" || (catFilter === "fav" ? i.favorite : catFilter === "casa" ? i.usage === "casa" : catFilter === "rev" ? i.review : i.category === catFilter)) && (catFilter !== "sleepwear" || sleepSub === "all" || AI.sleepKind(i) === sleepSub) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
       const d = document.createElement("div");
       d.className = "item";
-      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" decoding="async" alt="${esc(i.name)}"><span class="cat">${AI.CAT_ES[i.category] || ""}${i.category === "sleepwear" ? " · " + AI.SLEEP_ES[AI.sleepKind(i)] : ""}${i.usage === "casa" ? " · 🏠 casa" : ""}${i.condition === "manchada" || i.condition === "deteriorada" ? " · ⚠ " + i.condition : ""}</span>${i.wornCount ? `<span class="tag">${icon("check", 12)}${i.wornCount}</span>` : ""}<div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
+      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" decoding="async" alt="${esc(i.name)}"><span class="cat">${AI.CAT_ES[i.category] || ""}${i.category === "sleepwear" ? " · " + AI.SLEEP_ES[AI.sleepKind(i)] : ""}${i.usage === "casa" ? " · 🏠 casa" : ""}${i.review ? " · ❓ revisar" : ""}${i.condition === "manchada" || i.condition === "deteriorada" ? " · ⚠ " + i.condition : ""}</span>${i.wornCount ? `<span class="tag">${icon("check", 12)}${i.wornCount}</span>` : ""}<div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
       d.onclick = () => itemModal(i);
       g.appendChild(d);
     });
@@ -323,6 +325,8 @@ async function armario() {
   };
   $$(".chip[data-s]").forEach((c) => { c.onclick = () => { sleepSub = c.dataset.s as any; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
   $$(".chip[data-c]").forEach((c) => { c.onclick = () => { catFilter = c.dataset.c!; sleepSub = "all"; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
+  const ra = document.getElementById("revAll"); if (ra) ra.onclick = async () => { for (const i of items.filter((x) => x.review)) { i.review = false; await put("items", i); } catFilter = "all"; armario(); };
+  $("#auto").onchange = () => localStorage.setItem("armario-auto", $<HTMLInputElement>("#auto").checked ? "1" : "0");
   $("#so").onchange = () => { sortBy = $<HTMLSelectElement>("#so").value; draw(); };
   document.onkeydown = (e) => { if (e.key === "/" && !(e.target as HTMLElement).matches("input,textarea,select") && location.hash.startsWith("#/armario")) { e.preventDefault(); $("#q").focus(); } };
   backfillThumbs(items).then((n) => { if (n && location.hash.startsWith("#/armario") && !document.querySelector(".modal")) draw(); });
@@ -351,13 +355,16 @@ async function armario() {
         const img = await fileToImage(it.f, 1600, 0.92);
         // la IA ve una versión de ~1024 px (más rápido y barato); las cajas se reescalan a la foto completa
         const small = await fileToImage(it.f, 1024, 0.85);
+        const warn = await G.photoQuality(small.url).catch(() => [] as string[]);
         const found = await AI.detectItems(small);
         if (!found.length) throw new Error("No encontré prendas. Prueba con más luz y fondo liso.");
         const k = img.w / small.w;
         found.forEach((f) => { f.box = { x: f.box.x * k, y: f.box.y * k, w: f.box.w * k, h: f.box.h * k }; });
-        it.msg = "Revisa y guarda…"; paint();
-        const added = await reviewDetected(img.url, img.w, img.h, found);
-        n += added; it.s = "ok"; it.msg = added ? `${added} prenda(s) guardada(s)` : "Descartada";
+        const auto = localStorage.getItem("armario-auto") === "1";
+        it.msg = auto ? "Guardando…" : "Revisa y guarda…"; paint();
+        const added = await reviewDetected(img.url, img.w, img.h, found, auto);
+        n += added; it.s = "ok";
+        it.msg = (added ? `${added} prenda(s) guardada(s)` : "Descartada") + (lastSkipped ? ` · ${lastSkipped} repetida(s) omitida(s)` : "") + (warn.length ? ` · ${warn.join(", ")}` : "");
       } catch (e: any) { console.error(e); it.s = "err"; it.msg = friendlyError(e, navigator.onLine); }
       paint();
     };
@@ -379,21 +386,36 @@ async function armario() {
   if (pendingAdd) { pendingAdd = false; add(false); }
 }
 
-async function reviewDetected(src: string, imgW: number, imgH: number, found: Awaited<ReturnType<typeof AI.detectItems>>): Promise<number> {
+let lastSkipped = 0;
+async function reviewDetected(src: string, imgW: number, imgH: number, found: Awaited<ReturnType<typeof AI.detectItems>>, auto = false): Promise<number> {
   const pref = settings().photoMode;
+  lastSkipped = 0;
   const vers = await Promise.all(found.map(async (f) => {
     const box = sanitizeBox(f.box, imgW, imgH);
     const raw = await crop(src, box, 0.05, 1600);
     try { const r = await G.cleanGarment(raw); f.colors = G.mergeColors(r.colors, f.colors); return r.segmented ? { white: r.url, orig: r.orig } : { white: r.orig, orig: undefined as string | undefined }; }
     catch { f.colors = G.mergeColors([], f.colors); return { white: raw, orig: undefined as string | undefined }; }
   }));
+  if (settings().detailPass) { try { await AI.refineItems(vers.map((v) => v.white), found); } catch (e) { console.warn("segunda pasada no disponible", e); } }
+  const existing = await all<Item>("items");
+  const dup = found.map((f) => G.findSimilar(f as any, existing as any) as Item | undefined);
   const mode = found.map((_, i) => (pref === "original" && vers[i].orig ? "original" : "blanco") as "blanco" | "original");
   const shown = (i: number) => (mode[i] === "original" ? vers[i].orig! : vers[i].white);
+  if (auto) {
+    let n = 0;
+    for (const [i, f] of found.entries()) {
+      if (dup[i]) { lastSkipped++; continue; }
+      const { box: _b, ...rest } = f;
+      await put<Item>("items", { ...rest, review: (f.confidence ?? 1) < 0.8 || f.condition === "manchada" || f.condition === "deteriorada", id: uid(), updatedAt: 0, img: shown(i), imgAlt: mode[i] === "original" ? vers[i].white : vers[i].orig, imgMode: mode[i], wornCount: 0 });
+      n++;
+    }
+    return n;
+  }
   return new Promise((res) => {
     const m = modal(`<h2>Detecté ${found.length} prenda(s)</h2><p class="small mut">Desmarca las que no quieras y corrige nombres si hace falta.</p>
-    <div class="grid">${found.map((f, i) => `<div class="item sel" data-i="${i}"><img src="${shown(i)}" data-im="${i}">${vers[i].orig ? `<button class="btn sec sm" data-tg="${i}" style="position:absolute;top:6px;right:6px;padding:4px 8px;font-size:11px">${mode[i] === "original" ? "Original" : "Fondo blanco"} ⇄</button>` : ""}<div class="meta"><input value="${esc(f.name)}" data-n="${i}" style="padding:6px;font-size:12.5px"><span class="small mut">${AI.CAT_ES[f.category]} · ${esc(f.material)}</span><div>${swatches(f.colors)}</div><span class="small ${f.condition === "manchada" || f.condition === "deteriorada" ? "" : "mut"}">${AI.COND_ES[f.condition || "buena"]}${f.conditionNote ? ": " + esc(f.conditionNote) : ""}</span><select data-u="${i}" style="padding:4px;font-size:12px;margin-top:4px"><option value="salir" ${f.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${f.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>`).join("")}</div>
+    <div class="grid">${found.map((f, i) => `<div class="item ${dup[i] ? "" : "sel"}" data-i="${i}"><img src="${shown(i)}" data-im="${i}">${vers[i].orig ? `<button class="btn sec sm" data-tg="${i}" style="position:absolute;top:6px;right:6px;padding:4px 8px;font-size:11px">${mode[i] === "original" ? "Original" : "Fondo blanco"} ⇄</button>` : ""}<div class="meta"><input value="${esc(f.name)}" data-n="${i}" style="padding:6px;font-size:12.5px"><span class="small mut">${AI.CAT_ES[f.category]} · ${esc(f.material)}</span><div>${swatches(f.colors)}</div>${dup[i] ? `<span class="small" style="color:var(--bad)">Parece repetida: ${esc(dup[i]!.name)}</span><br>` : (f.confidence ?? 1) < 0.7 ? `<span class="small mut">IA con dudas: revisa categoría y material</span><br>` : ""}<span class="small ${f.condition === "manchada" || f.condition === "deteriorada" ? "" : "mut"}">${AI.COND_ES[f.condition || "buena"]}${f.conditionNote ? ": " + esc(f.conditionNote) : ""}</span><select data-u="${i}" style="padding:4px;font-size:12px;margin-top:4px"><option value="salir" ${f.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${f.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>`).join("")}</div>
     <div class="row" style="margin-top:12px"><button class="btn sec" id="cx">Cancelar</button><button class="btn" id="ok" style="flex:1">Guardar seleccionadas</button></div>`);
-    const sel = new Set(found.map((_, i) => i));
+    const sel = new Set(found.map((_, i) => i).filter((i) => !dup[i]));
     $$(".item[data-i]", m).forEach((el) => el.addEventListener("click", (e) => {
       if (["INPUT", "SELECT", "OPTION"].includes((e.target as HTMLElement).tagName)) return;
       const i = Number(el.dataset.i);
@@ -484,6 +506,7 @@ function itemModal(i: Item) {
   $("#cln", m).onclick = () => guard(null, "", async () => { await setImg(await G.cleanGarment(i.imgMode === "blanco" && i.imgAlt ? i.imgAlt : i.img)); toast("Fondo limpiado"); });
   $("#rep", m).onclick = async () => { const [f] = await pickFiles(); if (!f) return; await guard(null, "", async () => { const im = await fileToImage(f, 1600, 0.92); await setImg(await G.cleanGarment(im.url)); toast("Foto reemplazada"); }); };
   $("#sv", m).onclick = async () => {
+    i.review = false;
     Object.assign(i, { colors: cols.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), hex: c.hex })), subcategory: $<HTMLInputElement>("#sub", m).value, material: $<HTMLInputElement>("#mat", m).value, fit: $<HTMLInputElement>("#fit", m).value, pattern: $<HTMLInputElement>("#pat", m).value, seasons: [...seasons], styles: $<HTMLInputElement>("#sty", m).value.split(",").map((x) => x.trim()).filter(Boolean) });
     Object.assign(i, { condition: $<HTMLSelectElement>("#cd", m).value, usage: $<HTMLSelectElement>("#us", m).value, conditionNote: $<HTMLInputElement>("#cn", m).value, evalNote: $<HTMLTextAreaElement>("#rn", m).value.trim() });
     Object.assign(i, { name: $<HTMLInputElement>("#n", m).value, category: $<HTMLSelectElement>("#c", m).value, formality: Number($<HTMLInputElement>("#f", m).value) || i.formality, notes: $<HTMLTextAreaElement>("#no", m).value });
@@ -800,6 +823,7 @@ async function ajustes() {
       <p class="small mut">Créala en <a target="_blank" rel="noopener" href="https://platform.claude.com/settings/keys">platform.claude.com → API keys</a> (de pago por uso, sin plan gratis).</p>
       <label>Modelo</label><select id="mo" aria-label="Modelo de Claude">${[["claude-opus-5-5", "Claude Opus 5.5 (mejor calidad)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (más barato)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (muy barato)"]].map(([v, l]) => `<option value="${v}" ${s.model === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     </div>
+    <label class="row" style="margin:8px 0 0;gap:8px;font-weight:500"><input type="checkbox" id="dp" style="width:auto;min-height:0" ${s.detailPass ? "checked" : ""}> Análisis detallado (segunda pasada por prenda: más preciso, 1 llamada extra por foto)</label>
     <label>Foto de prendas nuevas</label><select id="pm" aria-label="Foto de prendas nuevas"><option value="blanco" ${s.photoMode !== "original" ? "selected" : ""}>Fondo blanco (recomendado)</option><option value="original" ${s.photoMode === "original" ? "selected" : ""}>Foto original</option></select>
     <p class="small mut">Se guardan las dos versiones y puedes alternar en cada prenda.</p>
     <label>Ciudad (para el clima si no das ubicación)</label><input id="ci" value="${esc(s.city)}" placeholder="ej: Santiago">
@@ -832,7 +856,7 @@ async function ajustes() {
   $$(".themes button").forEach((b) => (b.onclick = () => { saveSettings({ theme: b.dataset.th as any }); applyTheme(); $$(".themes button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); }));
   $("#inst") && ($("#inst").onclick = installApp);
   $("#tour").onclick = () => onboarding();
-  const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim(), photoMode: $<HTMLSelectElement>("#pm").value as any });
+  const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim(), photoMode: $<HTMLSelectElement>("#pm").value as any, detailPass: $<HTMLInputElement>("#dp").checked });
   $("#rk").onchange = () => { saveSettings({ rememberKeys: $<HTMLInputElement>("#rk").checked }); toast($<HTMLInputElement>("#rk").checked ? "Las claves se recordarán" : "Las claves se borrarán al cerrar la app"); };
   $("#pv").onchange = () => { const g = $<HTMLSelectElement>("#pv").value === "gemini"; $("#pgem").style.display = g ? "block" : "none"; $("#pcl").style.display = g ? "none" : "block"; };
   $("#sv").onclick = () => { readAI(); toast("Guardado"); };

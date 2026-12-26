@@ -44,3 +44,15 @@ describe("pijamas", () => {
     expect(sleepKind({ category: "sleepwear", subcategory: "", name: "Pijama" })).toBe("otro");
   });
 });
+
+import { findSimilar } from "../src/garment";
+describe("findSimilar", () => {
+  const base = { category: "top", subcategory: "Polera cuello redondo", name: "Polera azul marino", colors: [{ hex: "#1f2a55" }] };
+  it("detecta una prenda repetida", () => {
+    expect(findSimilar({ ...base, name: "Polera azul marino lisa" }, [base])).toBe(base);
+  });
+  it("no confunde colores ni categorías distintas", () => {
+    expect(findSimilar({ ...base, colors: [{ hex: "#d9caae" }] }, [base])).toBeUndefined();
+    expect(findSimilar({ ...base, category: "bottom" }, [base])).toBeUndefined();
+  });
+});
