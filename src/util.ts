@@ -29,6 +29,8 @@ export function friendlyError(e: any, online = true): string {
   const msg = String(e?.message ?? e ?? "");
   if (!online || /failed to fetch|networkerror|load failed|network request failed/i.test(msg)) return "Sin conexión. Revisa tu internet e inténtalo de nuevo.";
   if (e?.name === "AbortError" || e?.name === "TimeoutError") return "Tardó demasiado en responder. Inténtalo otra vez.";
+  if (/could not be decoded|decode|InvalidStateError|NotReadableError|NotFoundError|The requested file could not be read/i.test(msg) || e?.name === "NotReadableError") return "No se pudo leer esta foto. Puede ser un formato no compatible (HEIC/HEIF) o Android ya no da acceso al archivo: vuelve a seleccionarla.";
+  if (/out of memory|allocation|Array buffer allocation/i.test(msg)) return "El teléfono se quedó sin memoria con esta foto. Cierra otras apps o prueba con menos fotos a la vez.";
   if (e?.status === 401) return msg.includes("Google") ? msg : "API key inválida. Revísala en Ajustes.";
   if (e?.status === 429) return msg.includes("cuota") ? msg : "Límite de uso de la API alcanzado. Espera un momento.";
   return msg || "Algo salió mal. Inténtalo de nuevo.";
