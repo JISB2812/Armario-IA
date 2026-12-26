@@ -624,9 +624,9 @@ async function outfits() {
   const items = await all<Item>("items");
   const map = new Map(items.map((i) => [i.id, i]));
   app.innerHTML = `<h1>Outfits y estilos</h1>
-  <div class="chips">${(["crear", "guardados", "estilos"] as const).map((t) => `<span class="chip ${outTab === t ? "on" : ""}" data-t="${t}">${{ crear: "Crear", guardados: "Guardados / historial", estilos: "Estilos para mí" }[t]}</span>`).join("")}</div>
+  <div class="chips" role="tablist">${(["crear", "guardados", "estilos"] as const).map((t) => `<span class="chip ${outTab === t ? "on" : ""}" role="tab" tabindex="0" aria-selected="${outTab === t}" data-t="${t}">${{ crear: "Crear", guardados: "Guardados / historial", estilos: "Estilos para mí" }[t]}</span>`).join("")}</div>
   <div id="pane"></div>`;
-  $$(".chip[data-t]").forEach((c) => (c.onclick = () => { outTab = c.dataset.t as any; outfits(); }));
+  $$(".chip[data-t]").forEach((c) => { c.onclick = () => { outTab = c.dataset.t as any; outfits(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
   const pane = $("#pane");
   if (outTab === "crear") {
     const must = pendingMust; pendingMust = null;
