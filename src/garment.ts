@@ -270,3 +270,38 @@ export function sanitizeBox(b: any, w: number, h: number) {
   if (bw < 8 || bh < 8) return { x: 0, y: 0, w, h };
   return { x, y, w: bw, h: bh };
 }
+
+/** Avisos locales sobre la foto (oscura, quemada, borrosa). Barato: trabaja sobre una miniatura. */
+export async function photoQuality(url: string): Promise<string[]> {
+  const im = await loadImg(url);
+  const k = 320 / Math.max(im.naturalWidth, im.naturalHeight), w = Math.max(8, Math.round(im.naturalWidth * Math.min(1, k))), h = Math.max(8, Math.round(im.naturalHeight * Math.min(1, k)));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true })!; g.drawImage(im, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, L = new Float32Array(w * h);
+  let sum = 0;
+  for (let p = 0; p < w * h; p++) { L[p] = 0.299 * d[p * 4] + 0.587 * d[p * 4 + 1] + 0.114 * d[p * 4 + 2]; sum += L[p]; }
+  const mean = sum / (w * h);
+  let lap = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const p = y * w + x, v = 4 * L[p] - L[p - 1] - L[p + 1] - L[p - w] - L[p + w]; lap += v * v; n++; }
+  c.width = c.height = 0;
+  const out: string[] = [];
+  if (mean < 55) out.push("foto oscura");
+  if (mean > 215) out.push("foto muy clara");
+  if (lap / n < 35) out.push("foto borrosa");
+  return out;
+}
+
+/** ¿Ya existe una prenda parecida? Misma categoría, color cercano y subtipo/nombre similar. */
+export function findSimilar<T extends { category: string; subcategory?: string; name: string; colors?: { hex?: string }[] }>(cand: T, existing: T[]): T | undefined {
+  const hexRgb = (h?: string) => { const x = normHex(h); return x ? [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16)) : null; };
+  const tok = (t: string) => new Set(t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+  const a = hexRgb(cand.colors?.[0]?.hex), ta = tok(`${cand.name} ${cand.subcategory || ""}`);
+  return existing.find((e) => {
+    if (e.category !== cand.category) return false;
+    const b = hexRgb(e.colors?.[0]?.hex);
+    if (!a || !b || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 55) return false;
+    const tb = tok(`${e.name} ${e.subcategory || ""}`);
+    const inter = [...ta].filter((w) => tb.has(w)).length, uni = new Set([...ta, ...tb]).size || 1;
+    return inter / uni >= 0.5;
+  });
+}

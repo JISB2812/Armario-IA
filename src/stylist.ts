@@ -8,6 +8,8 @@ const text = (i: Pick<Item, "name" | "subcategory" | "material">) => `${i.name} 
 /** Rol de capa de una prenda: base (piel), mid (sobre la base), outer (abrigo). */
 export function layerRole(i: Item): Role {
   const t = text(i);
+  // la ficha de la prenda (campo layer, editable) manda sobre las palabras del nombre
+  if (i.layer && (i.category === "top" || i.category === "outerwear")) return i.layer === "media" ? "mid" : i.layer === "exterior" ? "outer" : "base";
   switch (i.category) {
     case "bottom": return "bottom";
     case "dress": return "dress";

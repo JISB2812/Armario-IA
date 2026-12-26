@@ -68,6 +68,15 @@ export async function resetPassword(email: string) {
 export function watchAuth() {
   supa()?.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN") { syncNow().catch(() => {}); window.dispatchEvent(new Event("armario-synced")); } });
 }
+/** Borra TODAS las filas de este usuario en su Supabase (no toca los datos locales). */
+export async function wipeCloud() {
+  const c = supa();
+  const ses = await session();
+  if (!c || !ses) throw new Error("Inicia sesión para borrar tus datos de la nube");
+  const { error } = await c.from("armario_records").delete().eq("user_id", ses.user.id);
+  if (error) throw error;
+  localStorage.setItem(LAST, String(Date.now())); // solo subirá cambios nuevos; cierra sesión para dejar de sincronizar
+}
 export async function signOut() { await supa()?.auth.signOut(); stateCb("out"); }
 
 const LAST = "armario-lastsync";

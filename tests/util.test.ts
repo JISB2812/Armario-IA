@@ -93,3 +93,15 @@ describe("backupDue", () => {
     expect(backupDue(3, now - 2 * D, now)).toBe(false);
   });
 });
+
+import { hashStr, lruTrim } from "../src/util";
+describe("caché de análisis", () => {
+  it("hashStr es estable y distingue entradas", () => {
+    expect(hashStr("abc")).toBe(hashStr("abc"));
+    expect(hashStr("abc")).not.toBe(hashStr("abd"));
+  });
+  it("lruTrim mueve al final y descarta lo más antiguo", () => {
+    expect(lruTrim(["a", "b"], "a", 3)).toEqual({ order: ["b", "a"], drop: [] });
+    expect(lruTrim(["a", "b", "c"], "d", 3)).toEqual({ order: ["b", "c", "d"], drop: ["a"] });
+  });
+});

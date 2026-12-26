@@ -1,5 +1,5 @@
 import { createStore, get, set, del, entries, clear } from "idb-keyval";
-import { validateBackup, migrateRecord, stripLocal, SCHEMA_VERSION } from "./util";
+import { validateBackup, migrateRecord, stripLocal, lruTrim, SCHEMA_VERSION } from "./util";
 
 export type Rec = { id: string; updatedAt: number; deleted?: boolean };
 
@@ -24,6 +24,9 @@ export type Item = Rec & {
   condition?: string; // excelente | buena | desgastada | manchada | deteriorada
   conditionNote?: string;
   usage?: "salir" | "casa"; // para salir o solo para andar en la casa
+  layer?: "base" | "media" | "exterior"; // capa: base (polera), media (camisa, sweater), exterior (chaqueta, abrigo)
+  confidence?: number; // 0-1, confianza de la IA al catalogar
+  review?: boolean; // guardada automáticamente con dudas: conviene revisarla
   evalNote?: string; // nota del usuario sobre el estado (la IA la toma como dato)
   imgAlt?: string; // la otra versión de la foto (la que no se está mostrando)
   imgMode?: "blanco" | "original"; // cuál es `img`: fondo blanco o foto original
@@ -132,6 +135,7 @@ export type Settings = {
   city: string;
   theme: "auto" | "light" | "dark";
   photoMode: "blanco" | "original"; // foto que se muestra en prendas nuevas
+  detailPass: boolean; // segunda pasada de IA sobre cada recorte (más precisa, 1 llamada extra por foto)
   rememberKeys: boolean; // false: las claves solo viven en esta sesión (sessionStorage)
 };
 const DEF: Settings = {
@@ -148,6 +152,7 @@ const DEF: Settings = {
   city: "",
   theme: "auto",
   photoMode: "blanco",
+  detailPass: true,
   rememberKeys: true,
 };
 const SECRET_KEYS = ["geminiKey", "apiKey", "falKey", "sbKey"] as const;
@@ -191,6 +196,22 @@ export async function importAll(json: any) {
 /** Borra todo lo guardado localmente (privacidad). Las filas ya sincronizadas en tu Supabase no se tocan. */
 export async function wipeAll() {
   for (const s of STORE_NAMES) await clear(stores[s]);
+  await clear(cacheStore);
+}
+
+// Caché local de análisis de IA por foto (no se sincroniza ni se exporta): evita gastar cuota al repetir una foto.
+const cacheStore = createStore("armario-cache", "kv");
+const CACHE_MAX = 40;
+export async function cacheGetAI<T>(key: string): Promise<T | undefined> {
+  try { const v = await get<T>(key, cacheStore); if (v !== undefined) await touchCache(key); return v; } catch { return undefined; }
+}
+export async function cachePutAI(key: string, val: unknown) {
+  try { await set(key, val, cacheStore); await touchCache(key); } catch {}
+}
+async function touchCache(key: string) {
+  const { order, drop } = lruTrim((await get<string[]>("__order", cacheStore)) || [], key, CACHE_MAX);
+  for (const k of drop) await del(k, cacheStore);
+  await set("__order", order, cacheStore);
 }
 /** Pide al navegador no desalojar los datos (fotos) bajo presión de espacio. */
 export async function requestPersistence() {

@@ -128,3 +128,17 @@ export function createLimiter(max: number) {
 export function backupDue(count: number, last: number, now = Date.now(), days = 14) {
   return count > 0 && (!last || now - last > days * 86400_000);
 }
+
+/** Hash FNV-1a de 32 bits (+ largo) para identificar una imagen sin guardarla. */
+export function hashStr(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36) + "-" + str.length.toString(36);
+}
+
+/** Agrega `key` al historial LRU (más reciente al final) y devuelve las claves que sobran. */
+export function lruTrim(order: string[], key: string, max: number): { order: string[]; drop: string[] } {
+  const next = order.filter((k) => k !== key).concat(key);
+  const drop = next.length > max ? next.slice(0, next.length - max) : [];
+  return { order: next.slice(drop.length), drop };
+}

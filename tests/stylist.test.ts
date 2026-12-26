@@ -6,6 +6,7 @@ let n = 0;
 const it_ = (name: string, category: string, hex: string, o: Partial<Item> = {}): Item => ({ id: "i" + ++n, updatedAt: 0, img: "", name, category, subcategory: o.subcategory || name, colors: [{ name: "x", hex }], pattern: "liso", material: "algodón", fit: "regular", formality: 3, seasons: [], styles: [], notes: "", wornCount: 0, ...o } as Item);
 
 const tee = it_("Polera blanca", "top", "#f5f5f5");
+const vest = it_("Chaleco raro", "top", "#333333", { layer: "exterior" });
 const linen = it_("Camisa de lino beige", "top", "#d8c8a5", { material: "lino", subcategory: "camisa" });
 const jeans = it_("Jeans azules", "bottom", "#46648f");
 const shoes = it_("Zapatillas blancas", "shoes", "#eeeeee");
@@ -15,6 +16,7 @@ describe("capas", () => {
   it("clasifica roles", () => {
     expect(layerRole(tee)).toBe("base"); expect(layerRole(linen)).toBe("mid"); expect(layerRole(parka)).toBe("outer"); expect(layerRole(jeans)).toBe("bottom");
   });
+  it("el campo layer de la ficha manda", () => { expect(layerRole(vest)).toBe("outer"); });
   it("camisa de lino puede ir abierta; polera no", () => { expect(canWearOpen(linen)).toBe(true); expect(canWearOpen(tee)).toBe(false); });
   it("polera + camisa de lino abierta con clima templado", () => {
     const c = checkOutfit([tee, linen, jeans, shoes], stylePrefs(), parseWeather("20°C ahora (sensación 20°C), despejado"));

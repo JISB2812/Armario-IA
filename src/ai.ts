@@ -2,9 +2,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { createLimiter } from "./util";
-import { stylePrefs, parseWeather, buildCombos, repairOutfit, layerRole, layerSummary, layerTarget } from "./stylist";
-import { settings, all, getRec, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
+import { createLimiter, hashStr } from "./util";
+import { stylePrefs, parseWeather, buildCombos, repairOutfit, layerSummary, layerTarget } from "./stylist";
+import { settings, cacheGetAI, cachePutAI, all, getRec, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 
 export const GEMINI_MODELS: [string, string][] = [
   ["gemini-3.8-flash", "Gemini 3.8 Flash (gratis, recomendado)"],
@@ -177,10 +177,29 @@ const ItemSchema = z.object({
   notes: z.string().describe("detalles útiles para combinar"),
   condition: z.enum(CONDITIONS).describe("estado visible: excelente (como nueva), buena, desgastada (pilling, descolorida, estirada), manchada (manchas o suciedad visibles), deteriorada (rota, agujeros, deshilachada)"),
   conditionNote: z.string().describe("qué defecto se ve (vacío si ninguno)"),
+  layer: z.enum(["base", "media", "exterior"]).describe("capa al vestir: base (polera, camiseta, ropa interior), media (camisa, camisa de lino/overshirt que puede ir abierta sobre una polera, sweater, polerón sin capucha), exterior (chaqueta, abrigo, parka, polerón con capucha pesado). Pantalones, calzado y accesorios: base"),
+  confidence: z.number().describe("de 0 a 1: qué tan seguro estás de categoría, material y colores (baja si la foto es borrosa, la prenda está tapada o doblada)"),
   usage: z.enum(["salir", "casa"]).describe("'casa' si está manchada, deteriorada o muy gastada, o es pijama/ropa de dormir; si no, 'salir'"),
   box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).describe("bounding box en píxeles de la imagen"),
 });
+const GUIDE = `GUÍA DE CATALOGACIÓN (síguela):
+- Categoría: top = polera, camiseta, camisa, blusa, sweater liviano; outerwear = chaqueta, abrigo, parka, cardigan grueso, polerón con capucha o cierre; bottom = pantalón, jeans, short, falda; dress = vestido, enterito; shoes = todo calzado; underwear = calzoncillos, boxer, calzones, brasier, calcetines; sleepwear = pijamas; bag = bolsos, mochilas; accessory = gorro, cinturón, bufanda, reloj, lentes, joyas.
+- Subcategoría concreta en español (ej: "Polera cuello redondo", "Camisa de lino", "Jeans recto", "Zapatilla urbana").
+- Material por textura y caída: lino (trama visible, arrugas finas), algodón, mezclilla/denim, punto/tejido, lana, poliéster/sintético, cuero. Si dudas, di "algodón (probable)".
+- Calce por silueta: slim, regular, holgado/oversize, recto, ancho, cropped.
+- Colores: el color real de la TELA, sin sombras ni reflejos; máx. 3, del más al menos predominante.
+- Patrón: liso, rayas, cuadros, estampado, logo pequeño, etc.
+- Estado: sé exigente con manchas, pilling, decoloración, estiramiento, hoyos y costuras sueltas.`;
 export async function detectItems(img: Img) {
+  const st = settings();
+  const key = `det:${st.provider}:${st.provider === "claude" ? st.model : st.geminiModel}:${hashStr(img.url)}`;
+  const hit = await cacheGetAI<Awaited<ReturnType<typeof detectItemsOnce>>>(key);
+  if (hit?.length) return structuredClone(hit);
+  const r = await detectItemsRetry(img);
+  if (r.length) await cachePutAI(key, structuredClone(r));
+  return r;
+}
+async function detectItemsRetry(img: Img) {
   try { return await detectItemsOnce(img); } catch (e: any) { if (e?.status === 401 || e?.status === 429 || /API key|cuota/i.test(e?.message || "")) throw e; return detectItemsOnce(img); }
 }
 async function detectItemsOnce(img: Img) {
@@ -190,7 +209,8 @@ async function detectItemsOnce(img: Img) {
     : `su bounding box en píxeles absolutos de esta imagen de ${img.w}x${img.h} px (x,y = esquina superior izquierda)`;
   const r = await ask(z.object({ items: z.array(ItemSchema) }), [
     imgBlock(img.url),
-    { type: "text", text: `Identifica CADA prenda, calzado, pijama, ropa interior o accesorio visible. Evalúa también su estado (manchas, suciedad, desgaste, roturas) (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Da UN solo elemento por prenda (nunca juntes varias prendas en una entrada) y un bounding box AJUSTADO a esa prenda, sin incluir cama, piso, muebles ni otras prendas. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.` },
+    { type: "text", text: `Identifica CADA prenda, calzado, pijama, ropa interior o accesorio visible. Evalúa también su estado (manchas, suciedad, desgaste, roturas) (puede estar colgada, doblada, en el suelo o puesta). Para cada uno da ${boxTxt}. Da UN solo elemento por prenda (nunca juntes varias prendas en una entrada) y un bounding box AJUSTADO a esa prenda, sin incluir cama, piso, muebles ni otras prendas. Ignora muebles y fondo. Si hay una persona usándola, describe solo la ropa.
+${GUIDE}` },
   ], "medium");
   if (gem && img.w && img.h) r.items.forEach((i) => { i.box = { x: (i.box.x / 1000) * img.w!, y: (i.box.y / 1000) * img.h!, w: (i.box.w / 1000) * img.w!, h: (i.box.h / 1000) * img.h! }; });
   r.items.forEach((i) => {
@@ -202,8 +222,39 @@ async function detectItemsOnce(img: Img) {
     if (i.usage !== "salir" && i.usage !== "casa") i.usage = defaultUsage(i.category, i.condition);
     if (i.condition === "manchada" || i.condition === "deteriorada" || i.category === "sleepwear") i.usage = "casa";
     if (i.category === "sleepwear") i.subcategory = SLEEP_ES[sleepKind(i)];
+    if (!["base", "media", "exterior"].includes(i.layer)) i.layer = i.category === "outerwear" ? "exterior" : "base";
+    i.confidence = Math.min(1, Math.max(0, Number(i.confidence) || 0.7));
   });
   return r.items;
+}
+
+// ---------- segunda pasada: afinar cada prenda mirando su recorte limpio ----------
+const RefineSchema = z.object({
+  items: z.array(z.object({
+    index: z.number().int(),
+    name: z.string(), category: z.enum(CATS), subcategory: z.string(), material: z.string(), fit: z.string(), pattern: z.string(),
+    layer: z.enum(["base", "media", "exterior"]),
+    condition: z.enum(CONDITIONS), conditionNote: z.string(),
+    confidence: z.number(),
+  })),
+});
+type Detected = Awaited<ReturnType<typeof detectItemsOnce>>[number];
+/** Una sola llamada por foto: la IA ve cada prenda recortada y corrige categoría, material, calce, patrón y estado. */
+export async function refineItems(crops: string[], found: Detected[]) {
+  const n = Math.min(crops.length, 6);
+  if (!n) return found;
+  const content: any[] = [];
+  for (let k = 0; k < n; k++) { content.push({ type: "text", text: `Prenda ${k} (primera lectura: ${found[k].name}; ${found[k].category}; ${found[k].material}):` }); content.push(imgBlock(crops[k])); }
+  content.push({ type: "text", text: `Mira CADA recorte de cerca y corrige la primera lectura si estaba equivocada: nombre, categoría, subcategoría, material (por textura y caída), calce, patrón, capa (base/media/exterior), estado y defectos.\n${GUIDE.replace(/^\n/, "")}\nUsa EXACTAMENTE el campo index dado.` });
+  const r = await ask(RefineSchema, content, "low");
+  for (const x of r.items) {
+    const f = found[x.index];
+    if (!f || x.index >= n) continue;
+    Object.assign(f, { name: x.name || f.name, category: x.category, subcategory: x.subcategory, material: x.material || f.material, fit: x.fit || f.fit, pattern: x.pattern || f.pattern, layer: x.layer, condition: x.condition, conditionNote: x.conditionNote, confidence: Math.min(1, Math.max(0, Number(x.confidence) || f.confidence)) });
+    if (f.category === "sleepwear") { f.subcategory = SLEEP_ES[sleepKind(f)]; f.usage = "casa"; }
+    if (f.condition === "manchada" || f.condition === "deteriorada") f.usage = "casa";
+  }
+  return found;
 }
 
 // ---------- body analysis ----------
@@ -246,7 +297,7 @@ const OutfitSchema = z.object({
   wardrobeGaps: z.array(z.string()).describe("compras más rentables para multiplicar combinaciones"),
 });
 export function wardrobeText(items: Item[]) {
-  return items.map((i) => `${i.id} | ${i.name} | ${i.category}/${i.subcategory} | colores: ${i.colors.map((c) => c.name + " " + c.hex).join(", ")} | ${i.pattern} | ${i.material} | ${i.fit} | formalidad ${i.formality} | ${i.seasons.join("/")} | ${i.styles.join(", ")} | usado ${i.wornCount}x | estado ${i.condition || "buena"}${i.conditionNote ? " (" + i.conditionNote + ")" : ""}${i.evalNote ? " [nota del usuario: " + i.evalNote + "]" : ""} | uso ${i.usage || "salir"}${i.favorite ? " | FAVORITA" : ""}`).join("\n");
+  return items.map((i) => `${i.id} | ${i.name} | ${i.category}/${i.subcategory} | colores: ${i.colors.map((c) => c.name + " " + c.hex).join(", ")} | ${i.pattern} | ${i.material} | ${i.fit} | formalidad ${i.formality} | ${i.seasons.join("/")} | ${i.styles.join(", ")} | usado ${i.wornCount}x | capa ${i.layer || "base"} | estado ${i.condition || "buena"}${i.conditionNote ? " (" + i.conditionNote + ")" : ""}${i.evalNote ? " [nota del usuario: " + i.evalNote + "]" : ""} | uso ${i.usage || "salir"}${i.favorite ? " | FAVORITA" : ""}`).join("\n");
 }
 const STYLIST_RULES = `REGLAS DE ESTILISTA (aplícalas siempre):
 - CAPAS (de adentro hacia afuera): base (polera/camiseta) → capa media (camisa, cárdigan, sweater, polerón) → abrigo. Una camisa de lino/algodón o un overshirt/cárdigan/chaqueta liviana puede ir ABIERTA sobre una polera lisa: úsalo cuando haga 14-24°C o para dar profundidad, y márcala en openIds. Sobre 24°C normalmente sin abrigo; bajo 12°C 2-3 capas (base + mid + abrigo).
