@@ -55,7 +55,7 @@ jobs:
         with: { name: dist, path: dist }
       - run: npm ci
       - name: Signing key (generated once, kept in the Actions cache, never committed)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ks
           key: armario-signing-key-v1
