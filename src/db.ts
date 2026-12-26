@@ -24,6 +24,7 @@ export type Item = Rec & {
   condition?: string; // excelente | buena | desgastada | manchada | deteriorada
   conditionNote?: string;
   usage?: "salir" | "casa"; // para salir o solo para andar en la casa
+  evalNote?: string; // nota del usuario sobre el estado (la IA la toma como dato)
   imgAlt?: string; // la otra versión de la foto (la que no se está mostrando)
   imgMode?: "blanco" | "original"; // cuál es `img`: fondo blanco o foto original
 };

@@ -425,6 +425,11 @@ function itemModal(i: Item) {
   <div class="row"><div style="flex:1"><label>Estado</label><select id="cd">${AI.CONDITIONS.map((c) => `<option value="${c}" ${(i.condition || "buena") === c ? "selected" : ""}>${AI.COND_ES[c]}</option>`).join("")}</select></div>
   <div style="flex:1"><label>Uso</label><select id="us"><option value="salir" ${i.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${i.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>
   <input id="cn" placeholder="Defecto visible (mancha, hoyo, desgaste…)" value="${esc(i.conditionNote || "")}" style="margin-top:6px">
+  <details class="more" style="margin-top:8px"><summary>Reevaluar con IA</summary>
+    <textarea id="rn" placeholder="Nota para la IA (ej: tiene una mancha de aceite en la manga izquierda)">${esc(i.evalNote || "")}</textarea>
+    <div id="rth" class="row" style="margin-top:6px"></div>
+    <div class="row" style="margin-top:6px"><button class="btn sec sm" id="rph">📷 Foto de detalle</button><button class="btn sm" id="rgo" style="flex:1">✦ Reevaluar</button></div>
+    <div id="rout"></div></details>
   <label>Colores</label><div id="cols"></div><button class="btn sec sm" id="addCol" style="margin-top:6px">+ Color</button>
   <div class="row"><div style="flex:1"><label>Subcategoría</label><input id="sub" value="${esc(i.subcategory)}"></div><div style="flex:1"><label>Material</label><input id="mat" value="${esc(i.material)}"></div></div>
   <div class="row"><div style="flex:1"><label>Calce</label><input id="fit" value="${esc(i.fit)}"></div><div style="flex:1"><label>Patrón</label><input id="pat" value="${esc(i.pattern)}"></div></div>
@@ -442,6 +447,20 @@ function itemModal(i: Item) {
   <div class="row" style="margin-top:8px"><button class="btn sec sm" id="rep">📷 Cambiar foto</button><button class="btn sec sm" id="cln">✨ Fondo blanco y encuadre</button></div>
   <button class="btn wide" id="sv" style="margin-top:12px">Guardar</button>`);
   $("#cd", m).onchange = () => { const v = $<HTMLSelectElement>("#cd", m).value; if (v === "manchada" || v === "deteriorada") $<HTMLSelectElement>("#us", m).value = "casa"; };
+  const detail: string[] = [];
+  const drawTh = () => { $("#rth", m).innerHTML = detail.map((d, k) => `<span style="position:relative"><img src="${d}" style="width:56px;height:56px;object-fit:cover;border-radius:10px"><button class="btn bad sm" data-rd="${k}" style="position:absolute;top:-6px;right:-6px;padding:0 6px;min-height:0">✕</button></span>`).join(""); $$("[data-rd]", m).forEach((b) => (b.onclick = () => { detail.splice(Number((b as HTMLElement).dataset.rd), 1); drawTh(); })); };
+  $("#rph", m).onclick = async () => {
+    const fs = await pickFiles({ multiple: true });
+    await guard(null, "", async () => { for (const f of fs) { if (detail.length >= 3) { toast("Máximo 3 fotos de detalle"); break; } detail.push((await fileToImage(await normalizeFile(f), 1280, 0.88)).url); } drawTh(); });
+  };
+  $("#rgo", m).onclick = async () => {
+    i.evalNote = $<HTMLTextAreaElement>("#rn", m).value.trim();
+    await guard($("#rout", m), "La IA está reevaluando la prenda…", async () => {
+      const r = await AI.reassessItem(i, i.evalNote || "", detail);
+      $<HTMLSelectElement>("#cd", m).value = r.condition; $<HTMLSelectElement>("#us", m).value = r.condition === "manchada" || r.condition === "deteriorada" ? "casa" : r.usage; $<HTMLInputElement>("#cn", m).value = r.conditionNote;
+      $("#rout", m).innerHTML = `<p class="small" style="margin-top:8px"><b>${AI.COND_ES[r.condition]}</b> — ${esc(r.verdict)}</p><p class="small mut">Revisa los campos de arriba y toca Guardar para aplicar.</p>`;
+    });
+  };
   let cols = i.colors.map((c) => ({ ...c, hex: G.normHex(c.hex) || "#808080" }));
   const drawCols = () => {
     $("#cols", m).innerHTML = cols.map((c, k) => `<div class="row" style="margin-bottom:4px"><input type="color" data-ch="${k}" value="${c.hex}" style="width:48px;padding:2px;flex:none"><input data-cn="${k}" value="${esc(c.name)}" style="flex:1"><button class="btn bad sm" data-cd="${k}">✕</button></div>`).join("");
@@ -461,7 +480,7 @@ function itemModal(i: Item) {
   $("#rep", m).onclick = async () => { const [f] = await pickFiles(); if (!f) return; await guard(null, "", async () => { const im = await fileToImage(f, 1600, 0.92); await setImg(await G.cleanGarment(im.url)); toast("Foto reemplazada"); }); };
   $("#sv", m).onclick = async () => {
     Object.assign(i, { colors: cols.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), hex: c.hex })), subcategory: $<HTMLInputElement>("#sub", m).value, material: $<HTMLInputElement>("#mat", m).value, fit: $<HTMLInputElement>("#fit", m).value, pattern: $<HTMLInputElement>("#pat", m).value, seasons: [...seasons], styles: $<HTMLInputElement>("#sty", m).value.split(",").map((x) => x.trim()).filter(Boolean) });
-    Object.assign(i, { condition: $<HTMLSelectElement>("#cd", m).value, usage: $<HTMLSelectElement>("#us", m).value, conditionNote: $<HTMLInputElement>("#cn", m).value });
+    Object.assign(i, { condition: $<HTMLSelectElement>("#cd", m).value, usage: $<HTMLSelectElement>("#us", m).value, conditionNote: $<HTMLInputElement>("#cn", m).value, evalNote: $<HTMLTextAreaElement>("#rn", m).value.trim() });
     Object.assign(i, { name: $<HTMLInputElement>("#n", m).value, category: $<HTMLSelectElement>("#c", m).value, formality: Number($<HTMLInputElement>("#f", m).value) || i.formality, notes: $<HTMLTextAreaElement>("#no", m).value });
     await put("items", i); m.remove(); armario();
   };
