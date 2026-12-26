@@ -11,11 +11,11 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@capacitor/core": "^8.0.0",
     "@fal-ai/client": "^1.11.0",
-    "@mediapipe/tasks-vision": "1.4.0",
-    "@supabase/supabase-js": "^2.0.0",
+    "@mediapipe/tasks-vision": "1.5.0",
+    "@supabase/supabase-js": "^2.121.0",
     "idb-keyval": "^6.2.0",
     "onnxruntime-web": "^1.31.1",
     "zod": "^4.0.0"
@@ -24,9 +24,9 @@
     "@axe-core/playwright": "^4.14.1",
     "@capacitor/android": "^8.0.0",
     "@capacitor/cli": "^8.0.0",
-    "@playwright/test": "^1.63.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2",
+    "@playwright/test": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   }
 }
