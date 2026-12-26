@@ -2,8 +2,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { createLimiter } from "./util";
-import { settings, all, getRec, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
+import { createLimiter, hashStr } from "./util";
+import { settings, cacheGetAI, cachePutAI, all, getRec, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 
 export const GEMINI_MODELS: [string, string][] = [
   ["gemini-3.8-flash", "Gemini 3.8 Flash (gratis, recomendado)"],
@@ -176,6 +176,15 @@ const ItemSchema = z.object({
   box: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).describe("bounding box en píxeles de la imagen"),
 });
 export async function detectItems(img: Img) {
+  const st = settings();
+  const key = `det:${st.provider}:${st.provider === "claude" ? st.model : st.geminiModel}:${hashStr(img.url)}`;
+  const hit = await cacheGetAI<Awaited<ReturnType<typeof detectItemsOnce>>>(key);
+  if (hit?.length) return structuredClone(hit);
+  const r = await detectItemsRetry(img);
+  if (r.length) await cachePutAI(key, structuredClone(r));
+  return r;
+}
+async function detectItemsRetry(img: Img) {
   try { return await detectItemsOnce(img); } catch (e: any) { if (e?.status === 401 || e?.status === 429 || /API key|cuota/i.test(e?.message || "")) throw e; return detectItemsOnce(img); }
 }
 async function detectItemsOnce(img: Img) {
