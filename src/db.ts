@@ -1,5 +1,5 @@
 import { createStore, get, set, del, entries, clear } from "idb-keyval";
-import { validateBackup, migrateRecord, stripLocal, SCHEMA_VERSION } from "./util";
+import { validateBackup, migrateRecord, stripLocal, lruTrim, SCHEMA_VERSION } from "./util";
 
 export type Rec = { id: string; updatedAt: number; deleted?: boolean };
 
@@ -188,6 +188,22 @@ export async function importAll(json: any) {
 /** Borra todo lo guardado localmente (privacidad). Las filas ya sincronizadas en tu Supabase no se tocan. */
 export async function wipeAll() {
   for (const s of STORE_NAMES) await clear(stores[s]);
+  await clear(cacheStore);
+}
+
+// Caché local de análisis de IA por foto (no se sincroniza ni se exporta): evita gastar cuota al repetir una foto.
+const cacheStore = createStore("armario-cache", "kv");
+const CACHE_MAX = 40;
+export async function cacheGetAI<T>(key: string): Promise<T | undefined> {
+  try { const v = await get<T>(key, cacheStore); if (v !== undefined) await touchCache(key); return v; } catch { return undefined; }
+}
+export async function cachePutAI(key: string, val: unknown) {
+  try { await set(key, val, cacheStore); await touchCache(key); } catch {}
+}
+async function touchCache(key: string) {
+  const { order, drop } = lruTrim((await get<string[]>("__order", cacheStore)) || [], key, CACHE_MAX);
+  for (const k of drop) await del(k, cacheStore);
+  await set("__order", order, cacheStore);
 }
 /** Pide al navegador no desalojar los datos (fotos) bajo presión de espacio. */
 export async function requestPersistence() {
