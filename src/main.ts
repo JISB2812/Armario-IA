@@ -16,7 +16,7 @@ const scanBody = async (...a: Parameters<V["scanBody"]>) => (await vis()).scanBo
 const scanFace = async (...a: Parameters<V["scanFace"]>) => (await vis()).scanFace(...a);
 const sampleColors = async (...a: Parameters<V["sampleColors"]>) => (await vis()).sampleColors(...a);
 import { previewHair, tryOnOutfit } from "./gen";
-import { SETUP_SQL, signInGoogle, resetPassword, supaConf, signIn, signOut, syncNow, session, startAutoSync, onSyncState, resetClient } from "./sync";
+import { SETUP_SQL, signInGoogle, resetPassword, supaConf, signIn, signOut, wipeCloud, syncNow, session, startAutoSync, onSyncState, resetClient } from "./sync";
 
 declare const __APP_VERSION__: string;
 const $ = <T extends HTMLElement = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -818,7 +818,7 @@ async function ajustes() {
     <label>Project URL</label><input id="su" value="${esc(s.sbUrl || supaConf().url)}" placeholder="https://xxxx.supabase.co">
     <label>Anon / publishable key</label><input id="sk" value="${esc(s.sbKey || supaConf().key)}">
     <button class="btn sec" id="sv3" style="margin-top:10px">Guardar conexión</button>
-    <div id="acct" style="margin-top:12px">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div>` : supaConf().url ? `<button class="btn wide" id="gg">Continuar con Google</button><p class="small mut" style="text-align:center">o con correo</p><label>Correo</label><input id="em" type="email" autocomplete="email"><label>Contraseña</label><input id="pw" type="password" autocomplete="current-password"><div class="row" style="margin-top:10px"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div><button class="btn ghost sm" id="rp">Olvidé mi contraseña</button>` : ""}</div>
+    <div id="acct" style="margin-top:12px">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div><button class="btn bad sm" id="wc" style="margin-top:8px">🗑 Borrar mis datos de la nube</button><p class="small mut" style="margin:4px 0 0">Borra lo sincronizado en tu Supabase. Lo de este dispositivo no se toca; los cambios nuevos se seguirán subiendo mientras tengas la sesión abierta.</p>` : supaConf().url ? `<button class="btn wide" id="gg">Continuar con Google</button><p class="small mut" style="text-align:center">o con correo</p><label>Correo</label><input id="em" type="email" autocomplete="email"><label>Contraseña</label><input id="pw" type="password" autocomplete="current-password"><div class="row" style="margin-top:10px"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div><button class="btn ghost sm" id="rp">Olvidé mi contraseña</button>` : ""}</div>
   </div>
   <div class="card"><h3>Respaldo</h3><p class="small mut">Tus fotos y datos viven solo en este dispositivo. Haz un respaldo de vez en cuando.${lastBackup ? ` Último respaldo: ${esc(lastBackup)}.` : " Aún no has hecho uno."}</p><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div><p class="small mut" id="stor"></p></div>
   <div class="card"><h3>Privacidad y datos</h3><p class="small mut">Las API keys nunca se incluyen en el respaldo ni se sincronizan. Puedes borrar todo lo guardado en este dispositivo (prendas, outfits, fotos y ajustes).</p><button class="btn bad sm" id="wipe">🗑 Borrar todos mis datos</button></div></details>
@@ -850,6 +850,10 @@ async function ajustes() {
   $("#su2") && ($("#su2").onclick = () => auth(true));
   $("#sn") && ($("#sn").onclick = () => guard(null, "", async () => toast("Sincronizado " + (await syncNow()))));
   $("#so") && ($("#so").onclick = async () => { await signOut(); ajustes(); });
+  $("#wc") && ($("#wc").onclick = async () => {
+    if (!confirm("¿Borrar de la nube todas tus prendas, outfits y fotos sincronizadas? Lo de este dispositivo se mantiene.")) return;
+    await guard(null, "", async () => { await wipeCloud(); toast("Datos de la nube borrados"); });
+  });
   $("#ex").onclick = async () => {
     const blob = new Blob([JSON.stringify(await exportAll())], { type: "application/json" });
     const a = document.createElement("a");
