@@ -1,6 +1,10 @@
 // Pure helpers (no DOM / no storage) so they can be unit-tested.
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
+const IMG_FIELDS = ["img", "thumb", "photo", "front", "side", "moldeFront", "moldeSide", "tryOnImg"];
+/** Una imagen válida es un data:image base64 o una URL https sin comillas ni símbolos de HTML (evita inyección vía innerHTML). */
+export const isSafeImg = (v: unknown) => v === undefined || v === null || v === "" || (typeof v === "string" && /^(data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+|https:\/\/[^\s"'<>`]+)$/.test(v));
+
 /** Valida un respaldo JSON antes de importarlo. Lanza Error con mensaje en español. */
 export function validateBackup(json: any, storeNames: readonly string[], maxRecords = 20000) {
   if (!json || typeof json !== "object" || json.app !== "armario-ia") throw new Error("Este archivo no es un respaldo de Armario IA.");
@@ -13,6 +17,8 @@ export function validateBackup(json: any, storeNames: readonly string[], maxReco
     if (!Array.isArray(arr)) throw new Error("El respaldo está dañado.");
     for (const r of arr) {
       if (!r || typeof r.id !== "string" || !r.id || typeof r.updatedAt !== "number") throw new Error("El respaldo contiene registros no válidos.");
+      for (const f of IMG_FIELDS) if (!isSafeImg(r[f])) throw new Error("El respaldo contiene imágenes no válidas.");
+      if (Array.isArray(r.previews)) for (const p of r.previews) if (!isSafeImg(p?.img)) throw new Error("El respaldo contiene imágenes no válidas.");
       if (++n > maxRecords) throw new Error("El respaldo es demasiado grande.");
     }
   }
