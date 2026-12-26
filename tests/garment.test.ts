@@ -10,3 +10,10 @@ describe("garment colors", () => {
     expect(r.map((c) => c.name)).toEqual(["Beige claro"]);
   });
 });
+
+import { friendlyError } from "../src/util";
+describe("errores de foto", () => {
+  it("traduce el error de decodificación", () => {
+    expect(friendlyError(new Error("The source image could not be decoded."), true)).toMatch(/No se pudo leer esta foto/);
+  });
+});

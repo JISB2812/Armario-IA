@@ -43,14 +43,73 @@ async function getSeg() {
 }
 
 // ---------- image helpers ----------
+export class ImageReadError extends Error {}
+const READ_MSG = "No se pudo leer esta foto. Puede ser un formato no compatible (HEIC/HEIF) o Android ya no da acceso al archivo: vuelve a seleccionarla.";
+
+/** Tipo real según los primeros bytes (la extensión o el MIME de Android no siempre son fiables). */
+export function sniffType(b: Uint8Array): string {
+  const s = (i: number, n: number) => String.fromCharCode(...b.slice(i, i + n));
+  if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
+  if (b[0] === 0x89 && s(1, 3) === "PNG") return "image/png";
+  if (s(0, 4) === "RIFF" && s(8, 4) === "WEBP") return "image/webp";
+  if (s(0, 3) === "GIF") return "image/gif";
+  if (s(4, 4) === "ftyp") { const br = s(8, 4); if (/^(avif|avis)$/.test(br)) return "image/avif"; if (/^(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(br)) return "image/heic"; }
+  if (s(0, 2) === "BM") return "image/bmp";
+  return "";
+}
+
+type Decoded = { src: CanvasImageSource; w: number; h: number; close: () => void };
+/** createImageBitmap primero; si falla, <img> con object URL. Siempre libera lo que abre. */
+async function decode(blob: Blob): Promise<Decoded> {
+  try {
+    const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" } as any);
+    return { src: bmp, w: bmp.width, h: bmp.height, close: () => bmp.close() };
+  } catch {
+    const url = URL.createObjectURL(blob);
+    try {
+      const im = new Image();
+      im.decoding = "async";
+      await new Promise<void>((res, rej) => { im.onload = () => res(); im.onerror = () => rej(new ImageReadError(READ_MSG)); im.src = url; });
+      if (!im.naturalWidth) throw new ImageReadError(READ_MSG);
+      return { src: im, w: im.naturalWidth, h: im.naturalHeight, close: () => {} };
+    } finally { URL.revokeObjectURL(url); }
+  }
+}
+function release(c: HTMLCanvasElement) { c.width = c.height = 0; }
+
+async function drawScaled(blob: Blob, maxSide: number) {
+  const d = await decode(blob);
+  try {
+    const k = Math.min(1, maxSide / Math.max(d.w, d.h));
+    const w = Math.max(1, Math.round(d.w * k)), h = Math.max(1, Math.round(d.h * k));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); // PNG con transparencia -> fondo blanco
+    g.imageSmoothingQuality = "high"; g.drawImage(d.src, 0, 0, w, h);
+    return { c, w, h };
+  } finally { d.close(); }
+}
+
+/**
+ * Lee el archivo a memoria de inmediato (Android puede invalidar el acceso a fotos elegidas con el selector
+ * si se leen minutos después), detecta su formato real y lo reduce a un JPEG liviano.
+ * Se llama de a una foto para no acumular bitmaps decodificados.
+ */
+export async function normalizeFile(f: File, maxSide = 1600, quality = 0.92): Promise<File> {
+  let buf: ArrayBuffer;
+  try { buf = await f.arrayBuffer(); } catch { throw new ImageReadError(READ_MSG); }
+  if (!buf.byteLength) throw new ImageReadError(READ_MSG);
+  const type = sniffType(new Uint8Array(buf, 0, Math.min(32, buf.byteLength))) || f.type || "image/jpeg";
+  const blob = new Blob([buf], { type });
+  const { c } = await drawScaled(blob, maxSide);
+  try {
+    const out = await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new ImageReadError(READ_MSG))), "image/jpeg", quality));
+    return new File([out], (f.name || "foto").replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } finally { release(c); }
+}
+
 export async function fileToImage(file: Blob, maxSide = 1280, quality = 0.85): Promise<{ url: string; w: number; h: number }> {
-  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" } as any);
-  const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  c.getContext("2d")!.drawImage(bmp, 0, 0, w, h);
-  return { url: c.toDataURL("image/jpeg", quality), w, h };
+  const { c, w, h } = await drawScaled(file, maxSide);
+  try { return { url: c.toDataURL("image/jpeg", quality), w, h }; } finally { release(c); }
 }
 export function loadImg(url: string): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {

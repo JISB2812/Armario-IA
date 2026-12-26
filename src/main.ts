@@ -10,6 +10,7 @@ import { esc, friendlyError, weatherDesc, cacheGet, cacheSet, formatBytes, greet
 type V = typeof import("./vision");
 const vis = () => import("./vision");
 const fileToImage = async (...a: Parameters<V["fileToImage"]>) => (await vis()).fileToImage(...a);
+const normalizeFile = async (...a: Parameters<V["normalizeFile"]>) => (await vis()).normalizeFile(...a);
 const crop = async (...a: Parameters<V["crop"]>) => (await vis()).crop(...a);
 const scanBody = async (...a: Parameters<V["scanBody"]>) => (await vis()).scanBody(...a);
 const scanFace = async (...a: Parameters<V["scanFace"]>) => (await vis()).scanFace(...a);
@@ -328,7 +329,7 @@ async function armario() {
     const files = await pickFiles({ multiple: true });
     if (!files.length) return;
     const out = $("#scanOut");
-    type St = { f: File; s: "wait" | "run" | "ok" | "err" | "skip"; msg: string };
+    type St = { f: File; s: "wait" | "run" | "ok" | "err" | "skip"; msg: string; ready?: boolean };
     const q: St[] = files.map((f) => ({ f, s: "wait", msg: "En cola" }));
     let n = 0, cancelled = false;
     const paint = () => {
@@ -343,6 +344,7 @@ async function armario() {
     const one = async (it: St) => {
       it.s = "run"; it.msg = "Analizando con IA…"; paint();
       try {
+        if (!it.ready) { it.f = await normalizeFile(it.f); it.ready = true; }
         const img = await fileToImage(it.f, 1600, 0.92);
         // la IA ve una versión de ~1024 px (más rápido y barato); las cajas se reescalan a la foto completa
         const small = await fileToImage(it.f, 1024, 0.85);
@@ -360,6 +362,13 @@ async function armario() {
       for (const it of q) { if (cancelled) break; if (it.s === "wait") await one(it); }
       if (n) { toast(`${n} prenda(s) agregada(s)`); n = 0; if (!q.some((x) => x.s === "err")) { await armario(); return; } }
     };
+    paint();
+    // Android solo da acceso temporal a las fotos elegidas: se copian a memoria (reducidas) de a una, antes de analizar.
+    for (const [k, it] of q.entries()) {
+      it.msg = `Preparando ${k + 1}/${q.length}…`; paint();
+      try { it.f = await normalizeFile(it.f); it.ready = true; it.msg = "En cola"; }
+      catch (e: any) { it.s = "err"; it.msg = friendlyError(e, true); }
+    }
     paint();
     await run();
   };
