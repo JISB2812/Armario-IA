@@ -15,6 +15,7 @@ const crop = async (...a: Parameters<V["crop"]>) => (await vis()).crop(...a);
 const scanBody = async (...a: Parameters<V["scanBody"]>) => (await vis()).scanBody(...a);
 const scanFace = async (...a: Parameters<V["scanFace"]>) => (await vis()).scanFace(...a);
 const sampleColors = async (...a: Parameters<V["sampleColors"]>) => (await vis()).sampleColors(...a);
+import { sortByLayer } from "./stylist";
 import { previewHair, tryOnOutfit } from "./gen";
 import { SETUP_SQL, signInGoogle, resetPassword, supaConf, signIn, signOut, wipeCloud, syncNow, session, startAutoSync, onSyncState, resetClient } from "./sync";
 
@@ -236,6 +237,11 @@ async function cuerpo() {
     <label>Estilo que te gusta o al que aspiras</label><input id="pStyle" value="${esc(pref.style)}" placeholder="ej: smart casual, minimalista, streetwear">
     <label>Me gusta (separado por comas)</label><input id="pLikes" value="${esc(pref.likes.join(", "))}" placeholder="ej: colores tierra, jeans rectos, zapatillas blancas">
     <label>No me gusta</label><input id="pDis" value="${esc(pref.dislikes.join(", "))}" placeholder="ej: estampados grandes, skinny">
+    <label>Colores favoritos (los prioriza)</label><input id="pFav" value="${esc((pref.favColors || []).join(", "))}" placeholder="ej: azul marino, beige, verde oliva">
+    <label>Colores que evito (nunca los usa)</label><input id="pAvoid" value="${esc((pref.avoidColors || []).join(", "))}" placeholder="ej: naranja, rosado">
+    <div class="row"><div style="flex:1"><label>Capas</label><select id="pLay">${[["poco", "Pocas"], ["normal", "Normal"], ["capas", "Muchas (camisa abierta, overshirt)"]].map(([v, l]) => `<option value="${v}" ${(pref.layering || "normal") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div style="flex:1"><label>Estilo</label><select id="pBold">${[["clasico", "Clásico / neutro"], ["equilibrado", "Equilibrado"], ["atrevido", "Atrevido / con color"]].map(([v, l]) => `<option value="${v}" ${(pref.boldness || "equilibrado") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
+    <label>Ocasiones frecuentes (atajos en Outfits)</label><input id="pOcc" value="${esc((pref.occasions || []).join(", "))}" placeholder="ej: oficina, universidad, gym, asado">
     <label>Presupuesto para compras</label><input id="pBud" value="${esc(pref.budget)}" placeholder="ej: medio, prefiero liquidaciones">
     <label>Notas (trabajo, rutina, clima de tu ciudad…)</label><textarea id="pNotes">${esc(pref.notes)}</textarea>
     <button class="btn sec wide" id="pSave" style="margin-top:10px">Guardar preferencias</button>
@@ -246,7 +252,7 @@ async function cuerpo() {
   $("#ps").onclick = async () => { const [f] = await pickFiles({ capture: true }); if (f) { side = (await fileToImage(f, 1280)).url; thumbs(); $("#ps").textContent = "📷 Foto de perfil ✅"; } };
   $("#pSave").onclick = async () => {
     const sp = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
-    Object.assign(pref, { style: $<HTMLInputElement>("#pStyle").value, likes: sp($<HTMLInputElement>("#pLikes").value), dislikes: sp($<HTMLInputElement>("#pDis").value), budget: $<HTMLInputElement>("#pBud").value, notes: $<HTMLTextAreaElement>("#pNotes").value });
+    Object.assign(pref, { style: $<HTMLInputElement>("#pStyle").value, likes: sp($<HTMLInputElement>("#pLikes").value), dislikes: sp($<HTMLInputElement>("#pDis").value), budget: $<HTMLInputElement>("#pBud").value, favColors: sp($<HTMLInputElement>("#pFav").value), avoidColors: sp($<HTMLInputElement>("#pAvoid").value), layering: $<HTMLSelectElement>("#pLay").value as any, boldness: $<HTMLSelectElement>("#pBold").value as any, occasions: sp($<HTMLInputElement>("#pOcc").value), notes: $<HTMLTextAreaElement>("#pNotes").value });
     await put("profile", pref);
     toast("Preferencias guardadas");
   };
@@ -612,17 +618,18 @@ async function inventario() {
 let pendingMust: Item | null = null;
 let outTab: "crear" | "guardados" | "estilos" = "crear";
 async function saveOutfit(o: any, saved: boolean): Promise<Outfit> {
-  return put<Outfit>("outfits", { id: uid(), updatedAt: 0, title: o.title, occasion: o.occasion, itemIds: o.itemIds, why: o.why, stylingTips: o.stylingTips, missing: o.missing, score: o.score, saved });
+  return put<Outfit>("outfits", { id: uid(), updatedAt: 0, title: o.title, occasion: o.occasion, itemIds: o.itemIds, why: o.why, stylingTips: o.stylingTips, missing: o.missing, score: o.score, openIds: o.openIds, layering: o.layering, colorNote: o.colorNote, saved });
 }
 function outfitCard(o: Outfit, map: Map<string, Item>) {
   const d = document.createElement("div");
   d.className = "card";
   const its = o.itemIds.map((id) => map.get(id)).filter(Boolean) as Item[];
-  const order = ["outerwear", "top", "dress", "bottom", "shoes", "accessory", "bag", "other"];
-  its.sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category));
+  const sorted = sortByLayer(its); its.splice(0, its.length, ...sorted);
+  const open = new Set(o.openIds || []);
   d.innerHTML = `<div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(o.title)}</h3><span class="pill acc">${o.score}/10</span></div>
   <p class="small mut">${esc(o.occasion)}</p>
-  <div class="fit" style="margin:8px 0">${its.map((i) => `<div><img src="${i.img}"><div class="lbl">${esc(i.name)}</div></div>`).join("")}</div>
+  <div class="fit" style="margin:8px 0">${its.map((i) => `<div><img src="${i.img}"><div class="lbl">${esc(i.name)}${open.has(i.id) ? " · abierta" : ""}</div></div>`).join("")}</div>
+  ${o.layering ? `<p class="small"><b>Capas:</b> ${esc(o.layering)}</p>` : ""}${o.colorNote ? `<p class="small mut">Color: ${esc(o.colorNote)}</p>` : ""}
   ${o.tryOnImg ? `<img class="res" src="${o.tryOnImg}" style="margin:8px 0">` : ""}
   <p>${esc(o.why)}</p>${o.stylingTips?.length ? `<details class="more"><summary>Tips de estilo</summary>${list(o.stylingTips)}</details>` : ""}
   ${o.missing?.length ? `<p class="small mut">Lo mejoraría: ${esc(o.missing.join(", "))}</p>` : ""}
@@ -700,11 +707,13 @@ async function outfits() {
   const pane = $("#pane");
   if (outTab === "crear") {
     const must = pendingMust; pendingMust = null;
+    const myOcc = ((await getRec<Pref>("profile", "pref"))?.occasions || []).map((x) => x.trim()).filter(Boolean);
     pane.innerHTML = `<div class="card">
       <label>Ocasión</label><input id="oc" placeholder="ej: oficina, cita, matrimonio de día, carrete, viaje, entrevista">
-      <div class="row">${["Trabajo", "Casual finde", "Cita", "Evento formal", "Deporte", "Viaje"].map((x) => `<span class="chip" data-oc="${x}">${x}</span>`).join("")}</div>
+      <div class="row">${[...new Set([...(myOcc || []), "Trabajo", "Casual finde", "Cita", "Evento formal", "Deporte", "Viaje"])].slice(0, 9).map((x) => `<span class="chip" data-oc="${x}">${x}</span>`).join("")}</div>
       ${must ? `<p class="small">Incluir: <b>${esc(must.name)}</b></p>` : ""}
       <details class="more"><summary>Más opciones</summary>
+      <label>Capas hoy</label><select id="ly"><option value="">Según mi preferencia</option><option value="poco">Pocas capas</option><option value="normal">Normal</option><option value="capas">Más capas (camisa abierta, overshirt…)</option></select>
       <label>Clima</label><div class="row"><input id="wx" style="flex:1" placeholder="vacío = automático"><button class="btn sm sec" id="gw">🌤 Auto</button></div>
       <label>Estilo / ánimo (opcional)</label><input id="md" placeholder="ej: elegante pero cómodo, monocromo">
       <label>Cantidad</label><select id="ct"><option>3</option><option>5</option><option>1</option></select></details>
@@ -713,9 +722,11 @@ async function outfits() {
     $("#gw").onclick = async () => { $<HTMLInputElement>("#wx").value = "Obteniendo…"; $<HTMLInputElement>("#wx").value = await weather().catch(() => "") || ""; if (!$<HTMLInputElement>("#wx").value) toast("No pude obtener el clima; agrega tu ciudad en Ajustes"); };
     $("#go").onclick = () => guard($("#out"), "La IA está combinando tu armario…", async () => {
       const wx = $<HTMLInputElement>("#wx").value || (await weather().catch(() => ""));
-      const r = await AI.suggestOutfits({ occasion: $<HTMLInputElement>("#oc").value, weather: wx, mood: $<HTMLInputElement>("#md").value, count: Number($<HTMLSelectElement>("#ct").value), mustInclude: must ? [must] : [] });
+      const lyOv = $<HTMLSelectElement>("#ly").value;
+      const r = await AI.suggestOutfits({ layering: lyOv as any, occasion: $<HTMLInputElement>("#oc").value, weather: wx, mood: $<HTMLInputElement>("#md").value, count: Number($<HTMLSelectElement>("#ct").value), mustInclude: must ? [must] : [] });
       const out = $("#out");
       out.innerHTML = "";
+      if ((r as any).fallback) toast("IA no disponible; usé el estilista local: " + String((r as any).fallback).slice(0, 80), 7000);
       for (const o of r.outfits) out.appendChild(outfitCard(await saveOutfit(o, false), map));
       if (r.wardrobeGaps.length) out.insertAdjacentHTML("beforeend", `<div class="card"><h3>🛍 Compras que más multiplican tu armario</h3>${list(r.wardrobeGaps)}</div>`);
     });

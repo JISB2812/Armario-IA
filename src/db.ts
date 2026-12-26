@@ -48,6 +48,9 @@ export type Outfit = Rec & {
   worn?: number[];
   saved?: boolean;
   tryOnImg?: string;
+  openIds?: string[]; // prendas que van abiertas sobre otra (camisa, overshirt…)
+  layering?: string; // resumen de capas
+  colorNote?: string;
 };
 
 export type Body = Rec & {
@@ -73,7 +76,7 @@ export type Face = Rec & {
   previews?: { style: string; img: string }[];
 };
 
-export type Pref = Rec & { summary: string; likes: string[]; dislikes: string[]; style: string; budget: string; notes: string; aiProfile?: string };
+export type Pref = Rec & { summary: string; likes: string[]; dislikes: string[]; style: string; budget: string; notes: string; aiProfile?: string; favColors?: string[]; avoidColors?: string[]; layering?: "poco" | "normal" | "capas"; boldness?: "clasico" | "equilibrado" | "atrevido"; occasions?: string[] };
 
 const stores = {
   items: createStore("armario-items", "kv"),
