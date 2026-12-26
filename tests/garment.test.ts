@@ -17,3 +17,19 @@ describe("errores de foto", () => {
     expect(friendlyError(new Error("The source image could not be decoded."), true)).toMatch(/No se pudo leer esta foto/);
   });
 });
+
+import { refineBand } from "../src/garment";
+describe("refineBand", () => {
+  it("quita una sombra negra pegada al borde de una prenda de un solo color", () => {
+    const W = 100, H = 100, m = new Uint8Array(W * H).fill(1), px = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, dark = x >= 80; px[i] = dark ? 5 : 140; px[i + 1] = dark ? 5 : 140; px[i + 2] = dark ? 5 : 100; px[i + 3] = 255; }
+    const out = refineBand(m, px, W, H);
+    expect(out[50 * W + 90]).toBe(0);
+    expect(out[50 * W + 40]).toBe(1);
+  });
+  it("no deja la máscara casi vacía", () => {
+    const W = 60, H = 60, m = new Uint8Array(W * H).fill(1), px = new Uint8ClampedArray(W * H * 4);
+    for (let p = 0; p < W * H; p++) { px[p * 4] = p % 2 ? 255 : 0; px[p * 4 + 3] = 255; }
+    expect(refineBand(m, px, W, H).reduce((a, b) => a + b, 0)).toBeGreaterThan(W * H * 0.5);
+  });
+});

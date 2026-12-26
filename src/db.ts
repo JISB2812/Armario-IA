@@ -24,6 +24,8 @@ export type Item = Rec & {
   condition?: string; // excelente | buena | desgastada | manchada | deteriorada
   conditionNote?: string;
   usage?: "salir" | "casa"; // para salir o solo para andar en la casa
+  imgAlt?: string; // la otra versión de la foto (la que no se está mostrando)
+  imgMode?: "blanco" | "original"; // cuál es `img`: fondo blanco o foto original
 };
 
 export type InvSnap = { t: number; total: number; salir: number; casa: number; replace: number; byCat: Record<string, number>; missing: string[]; discard: string[] };
@@ -125,6 +127,7 @@ export type Settings = {
   sbKey: string;
   city: string;
   theme: "auto" | "light" | "dark";
+  photoMode: "blanco" | "original"; // foto que se muestra en prendas nuevas
   rememberKeys: boolean; // false: las claves solo viven en esta sesión (sessionStorage)
 };
 const DEF: Settings = {
@@ -140,6 +143,7 @@ const DEF: Settings = {
   sbKey: "",
   city: "",
   theme: "auto",
+  photoMode: "blanco",
   rememberKeys: true,
 };
 const SECRET_KEYS = ["geminiKey", "apiKey", "falKey", "sbKey"] as const;

@@ -84,13 +84,13 @@ export function removeWatermark(c: HTMLCanvasElement): boolean {
  * Quita de la máscara restos de fondo en el borde: píxeles de la franja exterior cuyo color no aparece en el
  * núcleo de la prenda, solo si forman una región grande (así no se pierden puños o cuellos pequeños).
  */
-function refineBand(m: Uint8Array, px: Uint8ClampedArray, W: number, H: number): Uint8Array {
+export function refineBand(m: Uint8Array, px: Uint8ClampedArray, W: number, H: number): Uint8Array {
   const N = W * H, dist = new Float32Array(N);
   for (let p = 0; p < N; p++) dist[p] = m[p] ? 1e6 : 0;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = y * W + x; if (!m[p]) continue; let v = dist[p]; if (x > 0) v = Math.min(v, dist[p - 1] + 1); if (y > 0) v = Math.min(v, dist[p - W] + 1); if (x === 0 || y === 0) v = Math.min(v, 1); dist[p] = v; }
   for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) { const p = y * W + x; if (!m[p]) continue; let v = dist[p]; if (x < W - 1) v = Math.min(v, dist[p + 1] + 1); if (y < H - 1) v = Math.min(v, dist[p + W] + 1); if (x === W - 1 || y === H - 1) v = Math.min(v, 1); dist[p] = v; }
   let maxD = 0; for (let p = 0; p < N; p++) if (dist[p] < 1e6 && dist[p] > maxD) maxD = dist[p];
-  const core = Math.max(6, maxD * 0.45), band = Math.max(4, maxD * 0.35);
+  const core = Math.max(6, maxD * 0.45), band = Math.max(4, maxD * 0.5);
   const bins = new Map<number, number>();
   const key = (i: number) => ((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4);
   let nc = 0;
@@ -114,7 +114,9 @@ function refineBand(m: Uint8Array, px: Uint8ClampedArray, W: number, H: number):
     if (qt > total * 0.015) for (let k = 0; k < qt; k++) out[q[k]] = 0;
   }
   void area;
-  return out;
+  // si "limpiar" se llevaría casi toda la prenda, la máscara original era mejor
+  let left = 0; for (let p = 0; p < N; p++) if (out[p]) left++;
+  return left < total * 0.6 ? m : out;
 }
 
 /** Componente conectado de la máscara más relevante (grande y cercano al centro); rellena huecos. */
@@ -150,7 +152,7 @@ function mainComponent(m: Uint8Array, W: number, H: number): Uint8Array {
   return out;
 }
 
-export type Cleaned = { url: string; colors: { name: string; hex: string }[]; segmented: boolean };
+export type Cleaned = { url: string; orig: string; colors: { name: string; hex: string }[]; segmented: boolean };
 
 /**
  * Segmenta la prenda con un modelo en el dispositivo, la deja sobre fondo blanco puro, recortada,
@@ -205,7 +207,12 @@ export async function cleanGarment(url: string, opts: { size?: number; pad?: num
   f.fillStyle = "#fff"; f.fillRect(0, 0, size, size);
   f.imageSmoothingQuality = "high";
   f.drawImage(out, x0, y0, cw, ch, (size - cw * sc) / 2, (size - ch * sc) / 2, cw * sc, ch * sc);
-  return { url: fin.toDataURL("image/jpeg", 0.93), colors, segmented: !!alpha };
+  // foto original (con marca de agua ya retirada), sin tocar el fondo, para poder alternar
+  const ko = Math.min(1, 1200 / Math.max(W, H));
+  const oc = document.createElement("canvas"); oc.width = Math.round(W * ko); oc.height = Math.round(H * ko);
+  const og = oc.getContext("2d")!; og.imageSmoothingQuality = "high"; og.drawImage(src, 0, 0, oc.width, oc.height);
+  const orig = oc.toDataURL("image/jpeg", 0.88); oc.width = oc.height = 0;
+  return { url: fin.toDataURL("image/jpeg", 0.93), orig, colors, segmented: !!alpha };
 }
 
 type Rgb = { r: number; g: number; b: number };

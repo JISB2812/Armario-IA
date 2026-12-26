@@ -377,15 +377,18 @@ async function armario() {
 }
 
 async function reviewDetected(src: string, imgW: number, imgH: number, found: Awaited<ReturnType<typeof AI.detectItems>>): Promise<number> {
-  const crops = await Promise.all(found.map(async (f) => {
+  const pref = settings().photoMode;
+  const vers = await Promise.all(found.map(async (f) => {
     const box = sanitizeBox(f.box, imgW, imgH);
     const raw = await crop(src, box, 0.05, 1600);
-    try { const r = await G.cleanGarment(raw); f.colors = G.mergeColors(r.colors, f.colors); return r.url; }
-    catch { f.colors = G.mergeColors([], f.colors); return raw; }
+    try { const r = await G.cleanGarment(raw); f.colors = G.mergeColors(r.colors, f.colors); return r.segmented ? { white: r.url, orig: r.orig } : { white: r.orig, orig: undefined as string | undefined }; }
+    catch { f.colors = G.mergeColors([], f.colors); return { white: raw, orig: undefined as string | undefined }; }
   }));
+  const mode = found.map((_, i) => (pref === "original" && vers[i].orig ? "original" : "blanco") as "blanco" | "original");
+  const shown = (i: number) => (mode[i] === "original" ? vers[i].orig! : vers[i].white);
   return new Promise((res) => {
     const m = modal(`<h2>Detecté ${found.length} prenda(s)</h2><p class="small mut">Desmarca las que no quieras y corrige nombres si hace falta.</p>
-    <div class="grid">${found.map((f, i) => `<div class="item sel" data-i="${i}"><img src="${crops[i]}"><div class="meta"><input value="${esc(f.name)}" data-n="${i}" style="padding:6px;font-size:12.5px"><span class="small mut">${AI.CAT_ES[f.category]} · ${esc(f.material)}</span><div>${swatches(f.colors)}</div><span class="small ${f.condition === "manchada" || f.condition === "deteriorada" ? "" : "mut"}">${AI.COND_ES[f.condition || "buena"]}${f.conditionNote ? ": " + esc(f.conditionNote) : ""}</span><select data-u="${i}" style="padding:4px;font-size:12px;margin-top:4px"><option value="salir" ${f.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${f.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>`).join("")}</div>
+    <div class="grid">${found.map((f, i) => `<div class="item sel" data-i="${i}"><img src="${shown(i)}" data-im="${i}">${vers[i].orig ? `<button class="btn sec sm" data-tg="${i}" style="position:absolute;top:6px;right:6px;padding:4px 8px;font-size:11px">${mode[i] === "original" ? "Original" : "Fondo blanco"} ⇄</button>` : ""}<div class="meta"><input value="${esc(f.name)}" data-n="${i}" style="padding:6px;font-size:12.5px"><span class="small mut">${AI.CAT_ES[f.category]} · ${esc(f.material)}</span><div>${swatches(f.colors)}</div><span class="small ${f.condition === "manchada" || f.condition === "deteriorada" ? "" : "mut"}">${AI.COND_ES[f.condition || "buena"]}${f.conditionNote ? ": " + esc(f.conditionNote) : ""}</span><select data-u="${i}" style="padding:4px;font-size:12px;margin-top:4px"><option value="salir" ${f.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${f.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>`).join("")}</div>
     <div class="row" style="margin-top:12px"><button class="btn sec" id="cx">Cancelar</button><button class="btn" id="ok" style="flex:1">Guardar seleccionadas</button></div>`);
     const sel = new Set(found.map((_, i) => i));
     $$(".item[data-i]", m).forEach((el) => el.addEventListener("click", (e) => {
@@ -394,12 +397,19 @@ async function reviewDetected(src: string, imgW: number, imgH: number, found: Aw
       sel.has(i) ? sel.delete(i) : sel.add(i);
       el.classList.toggle("sel");
     }));
+    $$("[data-tg]", m).forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const i = Number((b as HTMLElement).dataset.tg);
+      mode[i] = mode[i] === "blanco" ? "original" : "blanco";
+      $<HTMLImageElement>(`[data-im="${i}"]`, m).src = shown(i);
+      b.textContent = (mode[i] === "original" ? "Original" : "Fondo blanco") + " ⇄";
+    }));
     $("#cx", m).onclick = () => { m.remove(); res(0); };
     $("#ok", m).onclick = async () => {
       for (const i of sel) {
         const f = found[i];
         const { box: _b, ...rest } = f;
-        await put<Item>("items", { ...rest, name: $<HTMLInputElement>(`[data-n="${i}"]`, m).value || f.name, usage: $<HTMLSelectElement>(`[data-u="${i}"]`, m).value as "salir" | "casa", id: uid(), updatedAt: 0, img: crops[i], wornCount: 0 });
+        await put<Item>("items", { ...rest, name: $<HTMLInputElement>(`[data-n="${i}"]`, m).value || f.name, usage: $<HTMLSelectElement>(`[data-u="${i}"]`, m).value as "salir" | "casa", id: uid(), updatedAt: 0, img: shown(i), imgAlt: mode[i] === "original" ? vers[i].white : vers[i].orig, imgMode: mode[i], wornCount: 0 });
       }
       m.remove();
       res(sel.size);
@@ -428,6 +438,7 @@ function itemModal(i: Item) {
     <button class="btn sec sm" id="mk">✦ Outfits con esta</button>
     <button class="btn bad sm" id="del">Eliminar</button>
   </div>
+  <div class="row" style="margin-top:8px"><button class="btn sec sm" id="tgl" style="flex:1;${i.imgAlt ? "" : "display:none"}">🔁 Foto: ${i.imgMode === "original" ? "Original" : "Fondo blanco"} (tocar para cambiar)</button></div>
   <div class="row" style="margin-top:8px"><button class="btn sec sm" id="rep">📷 Cambiar foto</button><button class="btn sec sm" id="cln">✨ Fondo blanco y encuadre</button></div>
   <button class="btn wide" id="sv" style="margin-top:12px">Guardar</button>`);
   $("#cd", m).onchange = () => { const v = $<HTMLSelectElement>("#cd", m).value; if (v === "manchada" || v === "deteriorada") $<HTMLSelectElement>("#us", m).value = "casa"; };
@@ -442,8 +453,11 @@ function itemModal(i: Item) {
   $("#addCol", m).onclick = () => { cols.push({ name: "Gris", hex: "#808080" }); drawCols(); };
   const seasons = new Set(i.seasons);
   $$("#seas .chip", m).forEach((el) => (el.onclick = () => { const t = (el as HTMLElement).dataset.t!; seasons.has(t) ? seasons.delete(t) : seasons.add(t); el.classList.toggle("on"); }));
-  const setImg = async (r: G.Cleaned) => { i.img = r.url; (m.querySelector("img") as HTMLImageElement).src = r.url; if (r.colors.length) { cols = G.mergeColors(r.colors, []); drawCols(); } if (!r.segmented) toast("No pude separar el fondo; dejé la foto sin cambios"); };
-  $("#cln", m).onclick = () => guard(null, "", async () => { await setImg(await G.cleanGarment(i.img)); toast("Fondo limpiado"); });
+  const tgl = $("#tgl", m);
+  const tglTxt = () => { tgl.textContent = `🔁 Foto: ${i.imgMode === "original" ? "Original" : "Fondo blanco"} (tocar para cambiar)`; tgl.style.display = i.imgAlt ? "" : "none"; };
+  tgl.onclick = () => { const t = i.img; i.img = i.imgAlt!; i.imgAlt = t; i.imgMode = i.imgMode === "original" ? "blanco" : "original"; (m.querySelector("img") as HTMLImageElement).src = i.img; tglTxt(); };
+  const setImg = async (r: G.Cleaned) => { i.img = r.segmented ? r.url : i.img; if (r.segmented) { i.imgAlt = r.orig; i.imgMode = "blanco"; } (m.querySelector("img") as HTMLImageElement).src = i.img; tglTxt(); if (r.colors.length) { cols = G.mergeColors(r.colors, []); drawCols(); } if (!r.segmented) toast("No pude separar el fondo; dejé la foto sin cambios"); };
+  $("#cln", m).onclick = () => guard(null, "", async () => { await setImg(await G.cleanGarment(i.imgMode === "blanco" && i.imgAlt ? i.imgAlt : i.img)); toast("Fondo limpiado"); });
   $("#rep", m).onclick = async () => { const [f] = await pickFiles(); if (!f) return; await guard(null, "", async () => { const im = await fileToImage(f, 1600, 0.92); await setImg(await G.cleanGarment(im.url)); toast("Foto reemplazada"); }); };
   $("#sv", m).onclick = async () => {
     Object.assign(i, { colors: cols.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), hex: c.hex })), subcategory: $<HTMLInputElement>("#sub", m).value, material: $<HTMLInputElement>("#mat", m).value, fit: $<HTMLInputElement>("#fit", m).value, pattern: $<HTMLInputElement>("#pat", m).value, seasons: [...seasons], styles: $<HTMLInputElement>("#sty", m).value.split(",").map((x) => x.trim()).filter(Boolean) });
@@ -762,6 +776,8 @@ async function ajustes() {
       <p class="small mut">Créala en <a target="_blank" rel="noopener" href="https://platform.claude.com/settings/keys">platform.claude.com → API keys</a> (de pago por uso, sin plan gratis).</p>
       <label>Modelo</label><select id="mo" aria-label="Modelo de Claude">${[["claude-opus-5-5", "Claude Opus 5.5 (mejor calidad)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (más barato)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (muy barato)"]].map(([v, l]) => `<option value="${v}" ${s.model === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     </div>
+    <label>Foto de prendas nuevas</label><select id="pm" aria-label="Foto de prendas nuevas"><option value="blanco" ${s.photoMode !== "original" ? "selected" : ""}>Fondo blanco (recomendado)</option><option value="original" ${s.photoMode === "original" ? "selected" : ""}>Foto original</option></select>
+    <p class="small mut">Se guardan las dos versiones y puedes alternar en cada prenda.</p>
     <label>Ciudad (para el clima si no das ubicación)</label><input id="ci" value="${esc(s.city)}" placeholder="ej: Santiago">
     <p class="small mut">La key se guarda solo en este dispositivo y se envía únicamente al proveedor elegido. Límite gratis de Google: cupo diario por proyecto; si se agota, espera o vuelve mañana.</p>
     <div class="row" style="margin-top:10px"><button class="btn" id="sv">Guardar</button><button class="btn sec" id="tk">Probar key</button></div>
@@ -792,7 +808,7 @@ async function ajustes() {
   $$(".themes button").forEach((b) => (b.onclick = () => { saveSettings({ theme: b.dataset.th as any }); applyTheme(); $$(".themes button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); }));
   $("#inst") && ($("#inst").onclick = installApp);
   $("#tour").onclick = () => onboarding();
-  const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim() });
+  const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim(), photoMode: $<HTMLSelectElement>("#pm").value as any });
   $("#rk").onchange = () => { saveSettings({ rememberKeys: $<HTMLInputElement>("#rk").checked }); toast($<HTMLInputElement>("#rk").checked ? "Las claves se recordarán" : "Las claves se borrarán al cerrar la app"); };
   $("#pv").onchange = () => { const g = $<HTMLSelectElement>("#pv").value === "gemini"; $("#pgem").style.display = g ? "block" : "none"; $("#pcl").style.display = g ? "none" : "block"; };
   $("#sv").onclick = () => { readAI(); toast("Guardado"); };
