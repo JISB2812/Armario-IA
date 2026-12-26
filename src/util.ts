@@ -109,3 +109,20 @@ export function greeting(hour: number) {
 export function stale<T extends { lastWorn?: number; updatedAt: number; wornCount: number }>(items: T[], days = 30, now = Date.now()): T[] {
   return items.filter((i) => now - (i.lastWorn ?? i.updatedAt) > days * 864e5);
 }
+
+/** Limita cuántas tareas async corren a la vez (evita 429 con cargas múltiples). */
+export function createLimiter(max: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const next = () => { active--; waiting.shift()?.(); };
+  return async function limit<T>(fn: () => Promise<T>): Promise<T> {
+    if (active >= max) await new Promise<void>((r) => waiting.push(r));
+    active++;
+    try { return await fn(); } finally { next(); }
+  };
+}
+
+/** ¿Toca recordar un respaldo? Hay datos y el último respaldo tiene más de `days` días (o no existe). */
+export function backupDue(count: number, last: number, now = Date.now(), days = 14) {
+  return count > 0 && (!last || now - last > days * 86400_000);
+}

@@ -67,3 +67,29 @@ describe("stripLocal / greeting / stale", () => {
     expect(r).toHaveLength(1);
   });
 });
+
+import { createLimiter, backupDue } from "../src/util";
+describe("createLimiter", () => {
+  it("nunca excede la concurrencia máxima y completa todo", async () => {
+    const lim = createLimiter(2);
+    let active = 0, peak = 0;
+    const job = () => lim(async () => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 5)); active--; return 1; });
+    const r = await Promise.all(Array.from({ length: 7 }, job));
+    expect(r.length).toBe(7);
+    expect(peak).toBe(2);
+  });
+  it("libera el cupo si una tarea falla", async () => {
+    const lim = createLimiter(1);
+    await expect(lim(async () => { throw new Error("x"); })).rejects.toThrow("x");
+    expect(await lim(async () => 5)).toBe(5);
+  });
+});
+describe("backupDue", () => {
+  const D = 86400_000, now = 100 * D;
+  it("avisa solo con datos y respaldo viejo o inexistente", () => {
+    expect(backupDue(0, 0, now)).toBe(false);
+    expect(backupDue(3, 0, now)).toBe(true);
+    expect(backupDue(3, now - 20 * D, now)).toBe(true);
+    expect(backupDue(3, now - 2 * D, now)).toBe(false);
+  });
+});
