@@ -5,7 +5,7 @@ import * as G from "./garment";
 import { sanitizeBox } from "./garment";
 import { makeThumb, outfitCollage } from "./img";
 import { icon } from "./icons";
-import { esc, friendlyError, weatherDesc, cacheGet, cacheSet, formatBytes, greeting, stale } from "./util";
+import { esc, friendlyError, weatherDesc, cacheGet, cacheSet, formatBytes, greeting, stale, backupDue } from "./util";
 // MediaPipe (pesado) se carga solo cuando se usa
 type V = typeof import("./vision");
 const vis = () => import("./vision");
@@ -127,6 +127,7 @@ async function inicio() {
     [!!face, "Analiza tu rostro para cortes de pelo", "#/pelo", "scissors"],
   ] as const;
   const done = steps.filter((x) => x[0]).length;
+  const needBackup = backupDue(items.length, Number(localStorage.getItem("armario-backup") || 0));
   const saved = outs.filter((o) => o.saved);
   const old = stale(items.filter((i) => i.category !== "accessory"), 30).sort((a, b) => (a.lastWorn ?? a.updatedAt) - (b.lastWorn ?? b.updatedAt)).slice(0, 4);
   const now = new Date();
@@ -142,6 +143,7 @@ async function inicio() {
   </div>
   ${done < steps.length ? `<div class="card"><div class="row sb"><h3 style="margin:0">Configura tu estilista</h3><div class="ring" style="--p:${(done / steps.length) * 100}" aria-label="${done} de ${steps.length}"><span>${done}/${steps.length}</span></div></div>
     <div style="margin-top:6px">${steps.map((x) => `<a class="step ${x[0] ? "done" : ""}" href="${x[2]}"><span class="dot">${icon("check", 14)}</span><span style="flex:1">${x[1]}</span>${icon("chevron", 16)}</a>`).join("")}</div></div>` : ""}
+  ${needBackup ? `<a class="card warn" href="#/ajustes" style="display:block;text-decoration:none;color:inherit"><b>Haz un respaldo de tus prendas</b><p class="small mut" style="margin:4px 0 0">Tus datos viven solo en este dispositivo. Descarga un respaldo en Ajustes para no perderlos.</p></a>` : ""}
   <div class="qa-grid">
     <a class="qa" id="qaAdd" href="#/armario">${icon("camera", 22)}Agregar ropa</a>
     <a class="qa" href="#/outfits">${icon("sparkle", 22)}Crear outfits</a>
@@ -738,17 +740,17 @@ async function ajustes() {
     ${installEvt && !standalone() ? `<button class="btn sec wide" id="inst" style="margin-top:10px">${icon("download")} Instalar app en este dispositivo</button>` : ""}
     <button class="btn ghost sm" id="tour" style="margin-top:6px">Ver la bienvenida otra vez</button></div>
   <div class="card"><h3>Motor de IA</h3>
-    <label>Proveedor</label><select id="pv"><option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — GRATIS (recomendado)</option><option value="claude" ${s.provider === "claude" ? "selected" : ""}>Anthropic Claude — de pago</option></select>
+    <label>Proveedor</label><select id="pv" aria-label="Proveedor de IA"><option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — GRATIS (recomendado)</option><option value="claude" ${s.provider === "claude" ? "selected" : ""}>Anthropic Claude — de pago</option></select>
     <div id="pgem" style="display:${s.provider === "gemini" ? "block" : "none"}">
       <p class="small mut"><b>Cómo obtener tu key gratis (1 min):</b> abre <a target="_blank" rel="noopener" href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>, inicia sesión con tu cuenta Google, toca <i>Create API key</i> y pégala aquí. No pide tarjeta.</p>
       <label>API key de Google</label><input id="gk" type="password" value="${esc(s.geminiKey)}" placeholder="AIza…">
-      <label>Modelo</label><select id="gm">${AI.GEMINI_MODELS.map(([v, l]) => `<option value="${v}" ${s.geminiModel === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <label>Modelo</label><select id="gm" aria-label="Modelo de Gemini">${AI.GEMINI_MODELS.map(([v, l]) => `<option value="${v}" ${s.geminiModel === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <p class="small mut">⚠️ En el plan gratuito Google puede usar lo que envíes (incluidas tus fotos) para mejorar sus productos. Si prefieres privacidad total, usa Claude o una cuenta de Google con facturación.</p>
     </div>
     <div id="pcl" style="display:${s.provider === "claude" ? "block" : "none"}">
       <label>API key de Anthropic</label><input id="k" type="password" value="${esc(s.apiKey)}" placeholder="sk-ant-…">
       <p class="small mut">Créala en <a target="_blank" rel="noopener" href="https://platform.claude.com/settings/keys">platform.claude.com → API keys</a> (de pago por uso, sin plan gratis).</p>
-      <label>Modelo</label><select id="mo">${[["claude-opus-5-5", "Claude Opus 5.5 (mejor calidad)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (más barato)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (muy barato)"]].map(([v, l]) => `<option value="${v}" ${s.model === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <label>Modelo</label><select id="mo" aria-label="Modelo de Claude">${[["claude-opus-5-5", "Claude Opus 5.5 (mejor calidad)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (más barato)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (muy barato)"]].map(([v, l]) => `<option value="${v}" ${s.model === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     </div>
     <label>Ciudad (para el clima si no das ubicación)</label><input id="ci" value="${esc(s.city)}" placeholder="ej: Santiago">
     <p class="small mut">La key se guarda solo en este dispositivo y se envía únicamente al proveedor elegido. Límite gratis de Google: cupo diario por proyecto; si se agota, espera o vuelve mañana.</p>
@@ -872,6 +874,7 @@ function onboarding() {
 if (!localStorage.getItem("armario-onb")) setTimeout(onboarding, 400);
 runMigrations().then((n) => { if (n) render(); }).catch(console.warn);
 
+navigator.storage?.persist?.().catch(() => {}); // evita que el navegador borre los datos locales bajo presión de espacio
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("./sw.js").then((reg) => {
     setInterval(() => reg.update().catch(() => {}), 30 * 60_000);

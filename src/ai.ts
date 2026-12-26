@@ -2,6 +2,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { createLimiter } from "./util";
 import { settings, all, getRec, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 
 export const GEMINI_MODELS: [string, string][] = [
@@ -93,7 +94,9 @@ async function askGemini<T extends z.ZodType>(schema: T, content: any[], system:
   throw last || new Error("No se pudo contactar a Gemini");
 }
 
-async function ask<T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = ""): Promise<z.infer<T>> {
+const aiLimit = createLimiter(2);
+const ask = <T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = ""): Promise<z.infer<T>> => aiLimit(() => askNow(schema, content, effort, extraSystem));
+async function askNow<T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = ""): Promise<z.infer<T>> {
   const s = settings();
   const system = SYSTEM + (extraSystem ? "\n\n" + extraSystem : "");
   if (s.provider !== "claude") return askGemini(schema, content, system);

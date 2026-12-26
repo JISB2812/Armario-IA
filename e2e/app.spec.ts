@@ -149,3 +149,14 @@ test("modal: se cierra con Esc y tiene role=dialog", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator(".modal")).toHaveCount(0);
 });
+
+import AxeBuilder from "@axe-core/playwright";
+test("accesibilidad: sin violaciones graves en pantallas principales", async ({ page }) => {
+  for (const r of ["#/inicio", "#/armario", "#/outfits", "#/ajustes"]) {
+    await page.goto("/" + r);
+    await page.waitForTimeout(400);
+    const res = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    const bad = res.violations.filter((v) => v.impact === "critical" || v.impact === "serious").map((v) => `${r}: ${v.id} (${v.nodes.length}) ${v.nodes[0]?.target}`);
+    expect(bad).toEqual([]);
+  }
+});
