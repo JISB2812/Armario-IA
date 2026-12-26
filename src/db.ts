@@ -125,6 +125,7 @@ export type Settings = {
   sbKey: string;
   city: string;
   theme: "auto" | "light" | "dark";
+  rememberKeys: boolean; // false: las claves solo viven en esta sesión (sessionStorage)
 };
 const DEF: Settings = {
   provider: "gemini",
@@ -139,16 +140,22 @@ const DEF: Settings = {
   sbKey: "",
   city: "",
   theme: "auto",
+  rememberKeys: true,
 };
+const SECRET_KEYS = ["geminiKey", "apiKey", "falKey", "sbKey"] as const;
+const parse = (raw: string | null) => { try { return JSON.parse(raw || "{}"); } catch { return {}; } };
 export function settings(): Settings {
-  try {
-    return { ...DEF, ...JSON.parse(localStorage.getItem("armario-settings") || "{}") };
-  } catch {
-    return { ...DEF };
-  }
+  const base = parse(localStorage.getItem("armario-settings"));
+  const sess = parse(sessionStorage.getItem("armario-keys"));
+  return { ...DEF, ...base, ...(base.rememberKeys === false ? sess : {}) };
 }
 export function saveSettings(s: Partial<Settings>) {
-  localStorage.setItem("armario-settings", JSON.stringify({ ...settings(), ...s }));
+  const next = { ...settings(), ...s } as Settings;
+  const secrets: Record<string, string> = {};
+  const rest: Record<string, unknown> = { ...next };
+  if (next.rememberKeys === false) for (const k of SECRET_KEYS) { secrets[k] = next[k]; rest[k] = ""; }
+  localStorage.setItem("armario-settings", JSON.stringify(rest));
+  if (next.rememberKeys === false) sessionStorage.setItem("armario-keys", JSON.stringify(secrets)); else sessionStorage.removeItem("armario-keys");
 }
 
 export async function exportAll() {
