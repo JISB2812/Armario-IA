@@ -228,7 +228,7 @@ const OutfitSchema = z.object({
   wardrobeGaps: z.array(z.string()).describe("compras más rentables para multiplicar combinaciones"),
 });
 export function wardrobeText(items: Item[]) {
-  return items.map((i) => `${i.id} | ${i.name} | ${i.category}/${i.subcategory} | colores: ${i.colors.map((c) => c.name + " " + c.hex).join(", ")} | ${i.pattern} | ${i.material} | ${i.fit} | formalidad ${i.formality} | ${i.seasons.join("/")} | ${i.styles.join(", ")} | usado ${i.wornCount}x | estado ${i.condition || "buena"} | uso ${i.usage || "salir"}${i.favorite ? " | FAVORITA" : ""}`).join("\n");
+  return items.map((i) => `${i.id} | ${i.name} | ${i.category}/${i.subcategory} | colores: ${i.colors.map((c) => c.name + " " + c.hex).join(", ")} | ${i.pattern} | ${i.material} | ${i.fit} | formalidad ${i.formality} | ${i.seasons.join("/")} | ${i.styles.join(", ")} | usado ${i.wornCount}x | estado ${i.condition || "buena"}${i.conditionNote ? " (" + i.conditionNote + ")" : ""}${i.evalNote ? " [nota del usuario: " + i.evalNote + "]" : ""} | uso ${i.usage || "salir"}${i.favorite ? " | FAVORITA" : ""}`).join("\n");
 }
 export async function suggestOutfits(req: { occasion: string; weather: string; mood: string; count: number; mustInclude?: Item[] }) {
   const items = (await all<Item>("items")).filter(forOutfits);
@@ -342,4 +342,20 @@ export async function inventoryReview() {
   r.replace = r.replace.filter((x) => ids.has(x.itemId));
   r.discard = r.discard.filter((x) => ids.has(x.itemId));
   return r;
+}
+
+const ReevalSchema = z.object({
+  condition: z.enum(CONDITIONS),
+  conditionNote: z.string().describe("defectos concretos: manchas (dónde), desgaste, roturas; vacío si ninguno"),
+  usage: z.enum(["salir", "casa"]),
+  verdict: z.string().describe("1-2 frases: qué ves, qué cambió respecto de la evaluación anterior y qué recomiendas (lavar, remendar, reemplazar, botar)"),
+});
+/** Reevalúa una prenda con su foto, fotos de detalle opcionales y la nota del usuario (que se toma como dato verdadero). */
+export async function reassessItem(i: Item, note: string, details: string[]) {
+  const content: any[] = [{ type: "text", text: "Foto principal de la prenda:" }, imgBlock(i.imgMode === "blanco" && i.imgAlt ? i.imgAlt : i.img)];
+  details.forEach((d, k) => { content.push({ type: "text", text: `Foto de detalle ${k + 1}:` }); content.push(imgBlock(d)); });
+  content.push({ type: "text", text: `Prenda: ${i.name} (${i.category}). Evaluación anterior: ${i.condition || "sin evaluar"}${i.conditionNote ? " — " + i.conditionNote : ""}; uso ${i.usage || "salir"}.
+${note ? `NOTA DEL USUARIO (es información cierta, tómala en cuenta aunque no se vea en la foto): ${note}` : "El usuario no agregó notas."}
+Reevalúa el estado: revisa con atención manchas, suciedad, decoloración, pilling, estiramiento, hoyos y costuras. Una mancha leve que sale al lavar es "manchada" solo si se ve claramente; si hay roturas o desgaste fuerte es "deteriorada". 'casa' si está manchada, deteriorada o muy gastada.` });
+  return ask(ReevalSchema, content, "medium");
 }
