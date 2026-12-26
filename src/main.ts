@@ -738,6 +738,7 @@ async function ajustes() {
     ${installEvt && !standalone() ? `<button class="btn sec wide" id="inst" style="margin-top:10px">${icon("download")} Instalar app en este dispositivo</button>` : ""}
     <button class="btn ghost sm" id="tour" style="margin-top:6px">Ver la bienvenida otra vez</button></div>
   <div class="card"><h3>Motor de IA</h3>
+    <label class="row" style="margin:0 0 8px;gap:8px;font-weight:500"><input type="checkbox" id="rk" style="width:auto;min-height:0" ${s.rememberKeys ? "checked" : ""}> Recordar mis claves en este dispositivo</label><p class="small mut" style="margin:0 0 8px">Si lo desmarcas, las claves se borran al cerrar la app y tendrás que volver a ponerlas.</p>
     <label>Proveedor</label><select id="pv"><option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — GRATIS (recomendado)</option><option value="claude" ${s.provider === "claude" ? "selected" : ""}>Anthropic Claude — de pago</option></select>
     <div id="pgem" style="display:${s.provider === "gemini" ? "block" : "none"}">
       <p class="small mut"><b>Cómo obtener tu key gratis (1 min):</b> abre <a target="_blank" rel="noopener" href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>, inicia sesión con tu cuenta Google, toca <i>Create API key</i> y pégala aquí. No pide tarjeta.</p>
@@ -781,6 +782,7 @@ async function ajustes() {
   $("#inst") && ($("#inst").onclick = installApp);
   $("#tour").onclick = () => onboarding();
   const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim() });
+  $("#rk").onchange = () => { saveSettings({ rememberKeys: $<HTMLInputElement>("#rk").checked }); toast($<HTMLInputElement>("#rk").checked ? "Las claves se recordarán" : "Las claves se borrarán al cerrar la app"); };
   $("#pv").onchange = () => { const g = $<HTMLSelectElement>("#pv").value === "gemini"; $("#pgem").style.display = g ? "block" : "none"; $("#pcl").style.display = g ? "none" : "block"; };
   $("#sv").onclick = () => { readAI(); toast("Guardado"); };
   $("#tk").onclick = async () => { readAI(); await guard(null, "", async () => { await AI.testKey(); toast("✅ La API key funciona"); }); };
