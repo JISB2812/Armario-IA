@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { createLimiter } from "./util";
+import { stylePrefs, parseWeather, buildCombos, repairOutfit, layerRole, layerSummary, layerTarget } from "./stylist";
 import { settings, all, getRec, type Item, type Outfit, type Body, type Face, type Pref } from "./db";
 
 export const GEMINI_MODELS: [string, string][] = [
@@ -131,6 +132,10 @@ export async function userContext(): Promise<string> {
   if (face?.analysis) parts.push(`ROSTRO: forma ${face.analysis.faceShape}.`);
   if (pref) {
     parts.push(`PREFERENCIAS DECLARADAS: estilo "${pref.style}", presupuesto "${pref.budget}", le gusta: ${pref.likes.join(", ")}; no le gusta: ${pref.dislikes.join(", ")}. Notas: ${pref.notes}`);
+    const sp = stylePrefs(pref);
+    if (sp.favColors.length) parts.push(`COLORES FAVORITOS (priorízalos): ${sp.favColors.join(", ")}.`);
+    if (sp.avoidColors.length) parts.push(`COLORES QUE EVITA (no los uses): ${sp.avoidColors.join(", ")}.`);
+    parts.push(`NIVEL DE CAPAS: ${sp.layering}; ATREVIMIENTO: ${sp.boldness}.`);
     if (pref.aiProfile) parts.push(`PERFIL DE GUSTO APRENDIDO (de su feedback): ${pref.aiProfile}`);
   }
   if (rated.length) {
@@ -235,28 +240,71 @@ const OutfitSchema = z.object({
     stylingTips: z.array(z.string()).describe("cómo llevarlo: remangar, fajar, accesorios"),
     missing: z.array(z.string()).describe("prenda que lo mejoraría y que NO está en el armario (opcional)"),
     score: z.number().int().describe("1-10 qué tan bien encaja con el pedido y el perfil"),
+    openIds: z.array(z.string()).describe("ids de prendas que van ABIERTAS sobre otra (ej: camisa de lino abierta sobre una polera); vacío si ninguna"),
+    layering: z.string().describe("orden de capas de adentro hacia afuera, ej: 'Polera blanca → camisa de lino abierta → chaqueta'"),
   })),
   wardrobeGaps: z.array(z.string()).describe("compras más rentables para multiplicar combinaciones"),
 });
 export function wardrobeText(items: Item[]) {
   return items.map((i) => `${i.id} | ${i.name} | ${i.category}/${i.subcategory} | colores: ${i.colors.map((c) => c.name + " " + c.hex).join(", ")} | ${i.pattern} | ${i.material} | ${i.fit} | formalidad ${i.formality} | ${i.seasons.join("/")} | ${i.styles.join(", ")} | usado ${i.wornCount}x | estado ${i.condition || "buena"}${i.conditionNote ? " (" + i.conditionNote + ")" : ""}${i.evalNote ? " [nota del usuario: " + i.evalNote + "]" : ""} | uso ${i.usage || "salir"}${i.favorite ? " | FAVORITA" : ""}`).join("\n");
 }
-export async function suggestOutfits(req: { occasion: string; weather: string; mood: string; count: number; mustInclude?: Item[] }) {
+const STYLIST_RULES = `REGLAS DE ESTILISTA (aplícalas siempre):
+- CAPAS (de adentro hacia afuera): base (polera/camiseta) → capa media (camisa, cárdigan, sweater, polerón) → abrigo. Una camisa de lino/algodón o un overshirt/cárdigan/chaqueta liviana puede ir ABIERTA sobre una polera lisa: úsalo cuando haga 14-24°C o para dar profundidad, y márcala en openIds. Sobre 24°C normalmente sin abrigo; bajo 12°C 2-3 capas (base + mid + abrigo).
+- Una sola parte de abajo, un solo calzado, un solo abrigo. Vestido: sin polera ni pantalón (sí capa encima).
+- COLOR: base neutra (blanco, negro, gris, beige, marino, denim) + máximo 1-2 colores de acento; monocromático en distintos tonos, análogos o complementarios con neutros en medio. Evita rojo con rosado, dos prendas muy saturadas y más de 3 matices. La capa abierta debe contrastar en tono (claro/oscuro) con la polera de abajo.
+- ESTAMPADOS: máximo 1-2; si hay uno, el resto liso. Mezcla texturas (lino, denim, punto) pero no formalidades que difieran en 3+ niveles.
+- PROPORCIONES: prenda holgada arriba con abajo ajustado/recto (o al revés); fajar la polera de abajo si la capa de encima es larga.
+- Prioriza colores favoritos del usuario, nunca uses los que evita, no uses prendas de casa/manchadas/deterioradas, rota lo poco usado.
+- Sé ingenioso: en cada outfit propón un detalle que lo eleve (remangar, cuello abierto, cinturón a tono, calzado que cierre la paleta) y varía la fórmula entre outfits.`;
+export async function suggestOutfits(req: { occasion: string; weather: string; mood: string; count: number; mustInclude?: Item[]; layering?: "poco" | "normal" | "capas" }) {
   const items = (await all<Item>("items")).filter(forOutfits);
   if (items.length < 2) throw new Error("Necesitas al menos 2 prendas para salir (las de casa, pijamas y ropa interior no entran en los outfits).");
   const ctx = await userContext();
+  const pref0 = await getRec<Pref>("profile", "pref");
+  const pref = req.layering ? ({ ...(pref0 || {}), layering: req.layering } as Pref) : pref0;
+  const sp = stylePrefs(pref), cl = parseWeather(req.weather);
   const recent = (await all<Outfit>("outfits")).filter((o) => o.worn?.length).slice(0, 10);
-  const r = await ask(OutfitSchema, [{ type: "text", text: `ARMARIO (id | nombre | categoría | colores | patrón | material | calce | formalidad | temporadas | estilos | uso):
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const combos = buildCombos(items, { weather: req.weather, pref, must: req.mustInclude, limit: 8 });
+  const finish = (os: any[]) => os.map((o) => {
+    const fixed = repairOutfit(o.itemIds || [], byId, sp, cl);
+    const open = (o.openIds || []).filter((id: string) => fixed.itemIds.includes(id));
+    const its = fixed.itemIds.map((id) => byId.get(id)!).filter(Boolean);
+    const openIds = open.length ? open : fixed.open;
+    return { ...o, itemIds: fixed.itemIds, openIds, layering: o.layering || layerSummary(its, openIds), colorNote: fixed.check.harmony.note, stylingTips: o.stylingTips || [] };
+  }).filter((o) => o.itemIds.length >= 2);
+  const local = (why: string) => ({
+    outfits: combos.slice(0, req.count).map((c, n) => {
+      const its = c.itemIds.map((id) => byId.get(id)!).filter(Boolean);
+      return { title: `Combinación ${n + 1}`, occasion: req.occasion || "día a día", itemIds: c.itemIds, why: `${c.check.harmony.note}.${c.open.length ? " Capa abierta para dar profundidad." : ""}`, stylingTips: [], missing: [], score: Math.max(1, Math.min(10, Math.round(c.score / 10))), openIds: c.open, layering: layerSummary(its, c.open) };
+    }),
+    wardrobeGaps: [] as string[], fallback: why,
+  });
+  let r: { outfits: any[]; wardrobeGaps: string[]; fallback?: string };
+  try {
+    r = await ask(OutfitSchema, [{ type: "text", text: `ARMARIO (id | nombre | categoría | colores | patrón | material | calce | formalidad | temporadas | estilos | uso):
 ${wardrobeText(items)}
 
 ${ctx}
 
 OUTFITS USADOS RECIENTEMENTE (evita repetirlos tal cual): ${recent.map((o) => o.itemIds.join("+")).join("; ") || "ninguno"}
 
+CANDIDATOS PRE-ARMADOS por el motor local (ya cumplen capas y color; úsalos de inspiración, mejóralos o descártalos):
+${combos.map((c, n) => `${n + 1}. ${c.itemIds.join("+")}${c.open.length ? ` (abierta: ${c.open.join(",")})` : ""} · puntaje ${c.score} · ${c.check.harmony.note}`).join("\n") || "ninguno"}
+
+${STYLIST_RULES}
+Capas recomendadas por el clima: ${layerTarget(cl, sp)} sobre la base.
+
 PEDIDO: ocasión "${req.occasion || "día a día"}"; clima: ${req.weather || "no especificado"}; estilo/ánimo: "${req.mood || "libre"}".${req.mustInclude?.length ? ` DEBE incluir: ${req.mustInclude.map((i) => i.id + " " + i.name).join(", ")}.` : ""}
-Crea ${req.count} outfits distintos usando SOLO ids del armario (cada outfit completo: arriba + abajo o vestido, calzado si hay, capa exterior si el clima lo pide). Aplica teoría del color, proporciones del cuerpo y lo aprendido del feedback (repite lo que puntuó alto, evita lo que puntuó bajo). Ordena del mejor al peor.` }], "high");
-  const ids = new Set(items.map((i) => i.id));
-  r.outfits = r.outfits.map((o) => ({ ...o, itemIds: o.itemIds.filter((id) => ids.has(id)) })).filter((o) => o.itemIds.length >= 2);
+Crea ${req.count} outfits distintos usando SOLO ids del armario (cada outfit completo: arriba + abajo o vestido, calzado si hay, capas según clima). Aplica teoría del color, proporciones del cuerpo y lo aprendido del feedback (repite lo que puntuó alto, evita lo que puntuó bajo). Ordena del mejor al peor.` }], "high");
+  } catch (e: any) {
+    // sin clave / sin cuota: el motor local sigue funcionando (gratis y sin red)
+    if (!combos.length) throw e;
+    r = local(String(e?.message || e));
+  }
+  r.outfits = finish(r.outfits);
+  if (!r.outfits.length && combos.length) r = local("La IA no devolvió combinaciones válidas");
+  r.outfits = finish(r.outfits);
   return r;
 }
 
