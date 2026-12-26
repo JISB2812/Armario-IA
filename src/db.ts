@@ -24,6 +24,9 @@ export type Item = Rec & {
   condition?: string; // excelente | buena | desgastada | manchada | deteriorada
   conditionNote?: string;
   usage?: "salir" | "casa"; // para salir o solo para andar en la casa
+  layer?: "base" | "media" | "exterior"; // capa: base (polera), media (camisa, sweater), exterior (chaqueta, abrigo)
+  confidence?: number; // 0-1, confianza de la IA al catalogar
+  review?: boolean; // guardada automáticamente con dudas: conviene revisarla
   evalNote?: string; // nota del usuario sobre el estado (la IA la toma como dato)
   imgAlt?: string; // la otra versión de la foto (la que no se está mostrando)
   imgMode?: "blanco" | "original"; // cuál es `img`: fondo blanco o foto original
@@ -129,6 +132,7 @@ export type Settings = {
   city: string;
   theme: "auto" | "light" | "dark";
   photoMode: "blanco" | "original"; // foto que se muestra en prendas nuevas
+  detailPass: boolean; // segunda pasada de IA sobre cada recorte (más precisa, 1 llamada extra por foto)
   rememberKeys: boolean; // false: las claves solo viven en esta sesión (sessionStorage)
 };
 const DEF: Settings = {
@@ -145,6 +149,7 @@ const DEF: Settings = {
   city: "",
   theme: "auto",
   photoMode: "blanco",
+  detailPass: true,
   rememberKeys: true,
 };
 const SECRET_KEYS = ["geminiKey", "apiKey", "falKey", "sbKey"] as const;
