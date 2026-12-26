@@ -291,6 +291,7 @@ function bodyAnalysisHtml(a: any) {
 
 // ======================= ARMARIO =======================
 let catFilter = "all";
+let sleepSub: "all" | AI.SleepKind = "all";
 let sortBy = "recent";
 async function armario() {
   const items = await all<Item>("items");
@@ -302,6 +303,7 @@ async function armario() {
   <button class="btn fab" id="addC">${icon("plus")} Agregar ropa</button>
   <div class="row" style="flex-wrap:nowrap"><input id="q" type="search" aria-label="Buscar prendas" placeholder="Buscar prendas…" style="flex:1"><select id="so" aria-label="Ordenar" style="width:auto;flex:none">${[["recent", "Recientes"], ["worn", "Más usadas"], ["old", "Menos usadas"], ["name", "A–Z"]].map(([v, l]) => `<option value="${v}" ${sortBy === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
   <div class="chips" role="tablist">${cats.map((c) => `<span class="chip ${catFilter === c ? "on" : ""}" role="tab" tabindex="0" aria-selected="${catFilter === c}" data-c="${c}">${icon(c === "fav" ? "heart" : c === "casa" ? "home" : c, 16)}${c === "all" ? "Todo" : c === "fav" ? "Favoritas" : c === "casa" ? "Para la casa" : AI.CAT_ES[c]}</span>`).join("")}</div>
+  ${catFilter === "sleepwear" ? `<div class="chips" role="tablist" aria-label="Tipo de pijama">${(["all", "polera", "pantalon", "conjunto", "otro"] as const).filter((k) => k === "all" || items.some((i) => i.category === "sleepwear" && AI.sleepKind(i) === k)).map((k) => `<span class="chip small ${sleepSub === k ? "on" : ""}" role="tab" tabindex="0" aria-selected="${sleepSub === k}" data-s="${k}">${k === "all" ? "Todos" : AI.SLEEP_ES[k] + " (" + items.filter((i) => i.category === "sleepwear" && AI.sleepKind(i) === k).length + ")"}</span>`).join("")}</div>` : ""}
   <div id="scanOut"></div>
   <div class="grid" id="grid" style="margin-top:10px"></div>`;
   const draw = () => {
@@ -309,17 +311,18 @@ async function armario() {
     const g = $("#grid");
     g.innerHTML = "";
     const sorters: Record<string, (a: Item, b: Item) => number> = { recent: () => 0, worn: (a, b) => b.wornCount - a.wornCount, old: (a, b) => (a.lastWorn ?? 0) - (b.lastWorn ?? 0) || a.wornCount - b.wornCount, name: (a, b) => a.name.localeCompare(b.name, "es") };
-    [...items].sort(sorters[sortBy]).filter((i) => (catFilter === "all" || (catFilter === "fav" ? i.favorite : catFilter === "casa" ? i.usage === "casa" : i.category === catFilter)) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
+    [...items].sort(sorters[sortBy]).filter((i) => (catFilter === "all" || (catFilter === "fav" ? i.favorite : catFilter === "casa" ? i.usage === "casa" : i.category === catFilter)) && (catFilter !== "sleepwear" || sleepSub === "all" || AI.sleepKind(i) === sleepSub) && (!q || JSON.stringify([i.name, i.subcategory, i.colors, i.material, i.styles, i.pattern]).toLowerCase().includes(q))).forEach((i) => {
       const d = document.createElement("div");
       d.className = "item";
-      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" decoding="async" alt="${esc(i.name)}"><span class="cat">${AI.CAT_ES[i.category] || ""}${i.usage === "casa" ? " · 🏠 casa" : ""}${i.condition === "manchada" || i.condition === "deteriorada" ? " · ⚠ " + i.condition : ""}</span>${i.wornCount ? `<span class="tag">${icon("check", 12)}${i.wornCount}</span>` : ""}<div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
+      d.innerHTML = `<img src="${i.thumb || i.img}" loading="lazy" decoding="async" alt="${esc(i.name)}"><span class="cat">${AI.CAT_ES[i.category] || ""}${i.category === "sleepwear" ? " · " + AI.SLEEP_ES[AI.sleepKind(i)] : ""}${i.usage === "casa" ? " · 🏠 casa" : ""}${i.condition === "manchada" || i.condition === "deteriorada" ? " · ⚠ " + i.condition : ""}</span>${i.wornCount ? `<span class="tag">${icon("check", 12)}${i.wornCount}</span>` : ""}<div class="meta"><b>${i.favorite ? "★ " : ""}${esc(i.name)}</b>${swatches(i.colors.slice(0, 2)).replace(/chip/g, "chip small")}</div>`;
       d.onclick = () => itemModal(i);
       g.appendChild(d);
     });
     if (!items.length) g.innerHTML = `<div class="card empty" style="grid-column:1/-1"><div class="big">${icon("shirt", 30)}</div><p><b>Tu armario está vacío</b></p><p class="small mut">Toca «＋ Agregar ropa» y fotografía varias prendas juntas: la IA las separa y cataloga.</p></div>`;
     else if (!g.children.length) g.innerHTML = `<p class="mut" style="grid-column:1/-1">Sin resultados. Prueba otra búsqueda o categoría.</p>`;
   };
-  $$(".chip[data-c]").forEach((c) => { c.onclick = () => { catFilter = c.dataset.c!; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
+  $$(".chip[data-s]").forEach((c) => { c.onclick = () => { sleepSub = c.dataset.s as any; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
+  $$(".chip[data-c]").forEach((c) => { c.onclick = () => { catFilter = c.dataset.c!; sleepSub = "all"; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
   $("#so").onchange = () => { sortBy = $<HTMLSelectElement>("#so").value; draw(); };
   document.onkeydown = (e) => { if (e.key === "/" && !(e.target as HTMLElement).matches("input,textarea,select") && location.hash.startsWith("#/armario")) { e.preventDefault(); $("#q").focus(); } };
   backfillThumbs(items).then((n) => { if (n && location.hash.startsWith("#/armario") && !document.querySelector(".modal")) draw(); });
@@ -431,7 +434,7 @@ function itemModal(i: Item) {
     <div class="row" style="margin-top:6px"><button class="btn sec sm" id="rph">📷 Foto de detalle</button><button class="btn sm" id="rgo" style="flex:1">✦ Reevaluar</button></div>
     <div id="rout"></div></details>
   <label>Colores</label><div id="cols"></div><button class="btn sec sm" id="addCol" style="margin-top:6px">+ Color</button>
-  <div class="row"><div style="flex:1"><label>Subcategoría</label><input id="sub" value="${esc(i.subcategory)}"></div><div style="flex:1"><label>Material</label><input id="mat" value="${esc(i.material)}"></div></div>
+  <div class="row"><div style="flex:1"><label>Subcategoría</label><input id="sub" list="sbl" value="${esc(i.subcategory)}"><datalist id="sbl"></datalist></div><div style="flex:1"><label>Material</label><input id="mat" value="${esc(i.material)}"></div></div>
   <div class="row"><div style="flex:1"><label>Calce</label><input id="fit" value="${esc(i.fit)}"></div><div style="flex:1"><label>Patrón</label><input id="pat" value="${esc(i.pattern)}"></div></div>
   <label>Temporadas</label><div id="seas">${["primavera", "verano", "otoño", "invierno"].map((t) => `<span class="chip ${i.seasons.includes(t) ? "on" : ""}" data-t="${t}">${t}</span>`).join("")}</div>
   <label>Estilos (separados por coma)</label><input id="sty" value="${esc(i.styles.join(", "))}">
@@ -447,6 +450,8 @@ function itemModal(i: Item) {
   <div class="row" style="margin-top:8px"><button class="btn sec sm" id="rep">📷 Cambiar foto</button><button class="btn sec sm" id="cln">✨ Fondo blanco y encuadre</button></div>
   <button class="btn wide" id="sv" style="margin-top:12px">Guardar</button>`);
   $("#cd", m).onchange = () => { const v = $<HTMLSelectElement>("#cd", m).value; if (v === "manchada" || v === "deteriorada") $<HTMLSelectElement>("#us", m).value = "casa"; };
+  const sbl = () => { $("#sbl", m).innerHTML = $<HTMLSelectElement>("#c", m).value === "sleepwear" ? ["Polera", "Pantalón", "Conjunto"].map((x) => `<option value="${x}">`).join("") : ""; };
+  sbl(); $("#c", m).addEventListener("change", sbl);
   const detail: string[] = [];
   const drawTh = () => { $("#rth", m).innerHTML = detail.map((d, k) => `<span style="position:relative"><img src="${d}" style="width:56px;height:56px;object-fit:cover;border-radius:10px"><button class="btn bad sm" data-rd="${k}" style="position:absolute;top:-6px;right:-6px;padding:0 6px;min-height:0">✕</button></span>`).join(""); $$("[data-rd]", m).forEach((b) => (b.onclick = () => { detail.splice(Number((b as HTMLElement).dataset.rd), 1); drawTh(); })); };
   $("#rph", m).onclick = async () => {
@@ -507,17 +512,17 @@ async function backfillThumbs(items: Item[]) {
 
 // ======================= INVENTARIO =======================
 // Cantidades mínimas razonables (heurística local, gratis). Solo cuenta ropa en buen estado.
-const TARGETS: { cat: string; min: number; label: string; forGoingOut?: boolean }[] = [
+const TARGETS: { cat: string; min: number; label: string; forGoingOut?: boolean; match?: (i: Item) => boolean }[] = [
   { cat: "top", min: 6, label: "Partes de arriba", forGoingOut: true }, { cat: "bottom", min: 4, label: "Partes de abajo", forGoingOut: true },
   { cat: "outerwear", min: 2, label: "Abrigos / chaquetas", forGoingOut: true }, { cat: "shoes", min: 2, label: "Calzado", forGoingOut: true },
-  { cat: "underwear", min: 7, label: "Ropa interior" }, { cat: "sleepwear", min: 2, label: "Pijamas" },
+  { cat: "underwear", min: 7, label: "Ropa interior" }, { cat: "sleepwear", min: 2, label: "Pijama · polera", match: (i) => ["polera", "conjunto"].includes(AI.sleepKind(i)) }, { cat: "sleepwear", min: 2, label: "Pijama · pantalón", match: (i) => ["pantalon", "conjunto"].includes(AI.sleepKind(i)) },
 ];
 const usable = (i: Item) => i.condition !== "deteriorada" && i.condition !== "manchada";
 function localAdvice(items: Item[]) {
   const replace = items.filter((i) => i.condition === "desgastada" || ((i.category === "underwear" || i.category === "sleepwear") && i.wornCount >= 40));
   const discard = items.filter((i) => i.condition === "deteriorada");
   const stained = items.filter((i) => i.condition === "manchada");
-  const missing = TARGETS.map((t) => ({ t, have: items.filter((i) => i.category === t.cat && usable(i) && (!t.forGoingOut || i.usage !== "casa")).length })).filter((x) => x.have < x.t.min).map((x) => `${x.t.label}: tienes ${x.have}, conviene al menos ${x.t.min}`);
+  const missing = TARGETS.map((t) => ({ t, have: items.filter((i) => i.category === t.cat && usable(i) && (!t.forGoingOut || i.usage !== "casa") && (!t.match || t.match(i))).length })).filter((x) => x.have < x.t.min).map((x) => `${x.t.label}: tienes ${x.have}, conviene al menos ${x.t.min}`);
   return { replace, discard, stained, missing };
 }
 async function inventario() {
@@ -532,7 +537,7 @@ async function inventario() {
   <div class="row sb"><h1>Inventario</h1><a class="pill acc" href="#/armario">← Armario</a></div>
   <p class="sub">Qué tienes, qué cambiar o botar y qué te falta.</p>
   <div class="card"><div class="row"><span class="pill acc">${items.length} prendas</span><span class="pill">${items.length - casa} para salir</span><span class="pill">${casa} para la casa</span><span class="pill ${a.replace.length + a.discard.length ? "warnp" : ""}">${a.replace.length + a.discard.length} por cambiar/botar</span></div>
-  <div style="margin-top:10px">${TARGETS.map((t) => { const have = items.filter((i) => i.category === t.cat && usable(i) && (!t.forGoingOut || i.usage !== "casa")).length; return `<div class="row sb small" style="margin:3px 0"><span>${t.label}</span><b style="color:${have >= t.min ? "var(--acc2)" : "var(--bad, #c0392b)"}">${have}/${t.min}${have >= t.min ? " ✓" : " · falta"}</b></div>`; }).join("")}</div></div>
+  <div style="margin-top:10px">${TARGETS.map((t) => { const have = items.filter((i) => i.category === t.cat && usable(i) && (!t.forGoingOut || i.usage !== "casa") && (!t.match || t.match(i))).length; return `<div class="row sb small" style="margin:3px 0"><span>${t.label}</span><b style="color:${have >= t.min ? "var(--acc2)" : "var(--bad, #c0392b)"}">${have}/${t.min}${have >= t.min ? " ✓" : " · falta"}</b></div>`; }).join("")}</div></div>
   ${unrated.length ? `<div class="card"><p class="small">${unrated.length} prenda(s) aún sin evaluar su estado.</p><button class="btn sec sm" id="assess">🔍 Evaluar estado con IA</button><div id="asOut"></div></div>` : ""}
   ${a.discard.length ? `<div class="card"><h3>Para botar o donar</h3>${a.discard.map((i) => row(i, i.conditionNote || "Deteriorada", `<button class="btn bad sm" data-del="${i.id}">Botar</button>`)).join("")}</div>` : ""}
   ${a.stained.length ? `<div class="card"><h3>Manchadas / sucias</h3>${a.stained.map((i) => row(i, (i.conditionNote || "Manchada") + (i.usage === "casa" ? " · ya es de casa" : ""), i.usage === "casa" ? "" : `<button class="btn sec sm" data-home="${i.id}">Para la casa</button>`)).join("")}</div>` : ""}

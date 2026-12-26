@@ -33,3 +33,14 @@ describe("refineBand", () => {
     expect(refineBand(m, px, W, H).reduce((a, b) => a + b, 0)).toBeGreaterThan(W * H * 0.5);
   });
 });
+
+import { sleepKind } from "../src/ai";
+describe("pijamas", () => {
+  it("distingue polera, pantalón y conjunto", () => {
+    expect(sleepKind({ category: "sleepwear", subcategory: "Polera" })).toBe("polera");
+    expect(sleepKind({ category: "sleepwear", subcategory: "Pantalón" })).toBe("pantalon");
+    expect(sleepKind({ category: "sleepwear", subcategory: "", name: "Short de pijama azul" })).toBe("pantalon");
+    expect(sleepKind({ category: "sleepwear", subcategory: "Conjunto" })).toBe("conjunto");
+    expect(sleepKind({ category: "sleepwear", subcategory: "", name: "Pijama" })).toBe("otro");
+  });
+});

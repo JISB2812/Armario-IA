@@ -143,6 +143,16 @@ export async function userContext(): Promise<string> {
 // ---------- wardrobe scan ----------
 export const CATS = ["top", "bottom", "outerwear", "dress", "shoes", "accessory", "bag", "sleepwear", "underwear", "other"] as const;
 export const CAT_ES: Record<string, string> = { top: "Parte de arriba", bottom: "Parte de abajo", outerwear: "Abrigo / chaqueta", dress: "Vestido / enterito", shoes: "Calzado", accessory: "Accesorio", bag: "Bolso / mochila", sleepwear: "Pijama / dormir", underwear: "Ropa interior", other: "Otro" };
+export type SleepKind = "polera" | "pantalon" | "conjunto" | "otro";
+export const SLEEP_ES: Record<SleepKind, string> = { polera: "Polera", pantalon: "Pantalón", conjunto: "Conjunto", otro: "Otro" };
+/** Tipo de pijama a partir del subtipo (texto libre de la IA o del usuario). */
+export function sleepKind(i: { category: string; subcategory?: string; name?: string }): SleepKind {
+  const t = `${i.subcategory || ""} ${i.name || ""}`.toLowerCase();
+  if (/conjunto|set\b|dos piezas|2 piezas|enterito|entero|camis[oó]n/.test(t)) return "conjunto";
+  if (/pantal|short|bermuda|calza|buzo|jogger|bot[ií]n de abajo|parte de abajo/.test(t)) return "pantalon";
+  if (/polera|camiseta|poler[oó]n|camisa|remera|blusa|top\b|manga|parte de arriba/.test(t)) return "polera";
+  return "otro";
+}
 export const CONDITIONS = ["excelente", "buena", "desgastada", "manchada", "deteriorada"] as const;
 export const COND_ES: Record<string, string> = { excelente: "Excelente", buena: "Buena", desgastada: "Desgastada", manchada: "Manchada / sucia", deteriorada: "Deteriorada" };
 /** Fuera de los outfits para salir: ropa de casa, pijamas y ropa interior. */
@@ -151,7 +161,7 @@ export const defaultUsage = (category: string, condition?: string): "salir" | "c
 const ItemSchema = z.object({
   name: z.string().describe("Nombre corto y descriptivo, ej: 'Camisa oxford celeste'"),
   category: z.enum(CATS),
-  subcategory: z.string(),
+  subcategory: z.string().describe("subtipo; si es pijama/ropa de dormir debe ser EXACTAMENTE \"Polera\" (parte de arriba), \"Pantalón\" (parte de abajo) o \"Conjunto\" (dos piezas o enterito)"),
   colors: z.array(z.object({ name: z.string(), hex: z.string().describe("#rrggbb") })),
   pattern: z.string(),
   material: z.string().describe("material probable"),
@@ -186,6 +196,7 @@ async function detectItemsOnce(img: Img) {
     i.conditionNote = i.conditionNote || "";
     if (i.usage !== "salir" && i.usage !== "casa") i.usage = defaultUsage(i.category, i.condition);
     if (i.condition === "manchada" || i.condition === "deteriorada" || i.category === "sleepwear") i.usage = "casa";
+    if (i.category === "sleepwear") i.subcategory = SLEEP_ES[sleepKind(i)];
   });
   return r.items;
 }
