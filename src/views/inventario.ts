@@ -31,14 +31,14 @@ export async function inventario() {
   <div class="row sb"><h1>Inventario</h1><a class="pill acc" href="#/armario">← Armario</a></div>
   <p class="sub">Qué tienes, qué cambiar o botar y qué te falta.</p>
   <div class="card"><div class="row"><span class="pill acc">${items.length} prendas</span><span class="pill">${items.length - casa} para salir</span><span class="pill">${casa} para la casa</span><span class="pill ${a.replace.length + a.discard.length ? "warnp" : ""}">${a.replace.length + a.discard.length} por cambiar/botar</span></div>
-  <div style="margin-top:10px">${TARGETS.map((t) => { const have = items.filter((i) => i.category === t.cat && usable(i) && (!t.forGoingOut || i.usage !== "casa") && (!t.match || t.match(i))).length; return `<div class="row sb small" style="margin:3px 0"><span>${t.label}</span><b style="color:${have >= t.min ? "var(--acc2)" : "var(--bad, #c0392b)"}">${have}/${t.min}${have >= t.min ? " ✓" : " · falta"}</b></div>`; }).join("")}</div></div>
+  <div class="mt-2">${TARGETS.map((t) => { const have = items.filter((i) => i.category === t.cat && usable(i) && (!t.forGoingOut || i.usage !== "casa") && (!t.match || t.match(i))).length; return `<div class="row sb small" style="margin:3px 0"><span>${t.label}</span><b style="color:${have >= t.min ? "var(--acc2)" : "var(--bad, #c0392b)"}">${have}/${t.min}${have >= t.min ? " ✓" : " · falta"}</b></div>`; }).join("")}</div></div>
   ${unrated.length ? `<div class="card"><p class="small">${unrated.length} prenda(s) aún sin evaluar su estado.</p><button class="btn sec sm" id="assess">🔍 Evaluar estado con IA</button><div id="asOut"></div></div>` : ""}
   ${a.discard.length ? `<div class="card"><h3>Para botar o donar</h3>${a.discard.map((i) => row(i, i.conditionNote || "Deteriorada", `<button class="btn bad sm" data-del="${i.id}">Botar</button>`)).join("")}</div>` : ""}
   ${a.stained.length ? `<div class="card"><h3>Manchadas / sucias</h3>${a.stained.map((i) => row(i, (i.conditionNote || "Manchada") + (i.usage === "casa" ? " · ya es de casa" : ""), i.usage === "casa" ? "" : `<button class="btn sec sm" data-home="${i.id}">Para la casa</button>`)).join("")}</div>` : ""}
   ${a.replace.length ? `<div class="card"><h3>Conviene reemplazar</h3>${a.replace.map((i) => row(i, i.conditionNote || (i.condition === "desgastada" ? "Desgastada" : `Muy usada (${i.wornCount}x)`), `<button class="btn sec sm" data-open="${i.id}">Ver</button>`)).join("")}</div>` : ""}
   ${a.missing.length ? `<div class="card"><h3>Te falta</h3>${list(a.missing)}</div>` : ""}
   <div class="card"><h3>Revisión con IA</h3><p class="small mut">Analiza todo el armario: qué reemplazar, qué botar y qué comprar primero.</p><button class="btn wide" id="rv">✦ Revisar inventario</button><div id="rvOut"></div></div>
-  <div class="card"><div class="row sb"><h3 style="margin:0">Historial</h3><button class="btn sec sm" id="snap">Guardar foto de hoy</button></div>
+  <div class="card"><div class="row sb"><h3 class="m0">Historial</h3><button class="btn sec sm" id="snap">Guardar foto de hoy</button></div>
   ${inv.snaps.length ? [...inv.snaps].reverse().map((s, k, arr) => { const prev = arr[k + 1]; const d = prev ? s.total - prev.total : 0; return `<details class="more"><summary>${new Date(s.t).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" })} · ${s.total} prendas${prev ? ` (${d >= 0 ? "+" : ""}${d})` : ""}</summary><p class="small">Salir ${s.salir} · Casa ${s.casa} · Por cambiar/botar ${s.replace}</p><p class="small mut">${Object.entries(s.byCat).filter(([, n]) => n).map(([c, n]) => `${AI.CAT_ES[c]}: ${n}`).join(" · ")}</p>${s.missing.length ? `<p class="small">Faltaba:</p>${list(s.missing)}` : ""}${s.discard.length ? `<p class="small">Para botar:</p>${list(s.discard)}` : ""}</details>`; }).join("") : '<p class="small mut">Aún no hay registros. Guarda uno para ir viendo cómo evoluciona tu armario.</p>'}</div>`;
 
   const save = async (extra: { missing?: string[]; discard?: string[] } = {}) => {
@@ -71,7 +71,7 @@ export async function inventario() {
     const r = await AI.inventoryReview();
     const nm = (id: string) => items.find((x) => x.id === id)?.name || "?";
     await save({ missing: r.missing.map((m) => `${m.item} (${m.priority})`), discard: r.discard.map((d) => nm(d.itemId)) });
-    $("#rvOut").innerHTML = `<p style="margin-top:10px">${esc(r.summary)}</p>
+    $("#rvOut").innerHTML = `<p class="mt-2">${esc(r.summary)}</p>
     ${r.replace.length ? `<h3>Reemplazar</h3>${list(r.replace.map((x) => `${nm(x.itemId)}: ${x.reason}`))}` : ""}
     ${r.discard.length ? `<h3>Botar o donar</h3>${list(r.discard.map((x) => `${nm(x.itemId)}: ${x.reason}`))}` : ""}
     ${r.missing.length ? `<h3>Te falta</h3>${list(r.missing.map((x) => `[${x.priority}] ${x.item} — ${x.why}`))}` : ""}

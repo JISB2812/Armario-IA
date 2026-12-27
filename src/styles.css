@@ -175,3 +175,11 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 .qa{padding:var(--sp-3);gap:12px;background:var(--glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 .kpi b{font-size:var(--fs-xl)}
 .item{border-radius:20px}
+
+/* utilidades sobre la grilla de 8 pt */
+.f1{flex:1}.m0{margin:0}.mt-1{margin-top:var(--sp-1)}.mt-2{margin-top:var(--sp-2)}.mt-3{margin-top:var(--sp-3)}.my-2{margin:var(--sp-2) 0}.mb-2{margin-bottom:var(--sp-2)}
+.span-all{grid-column:1/-1}.tc{text-align:center}.jsb{justify-content:space-between}.jc{justify-content:center}
+label.check{display:flex;align-items:flex-start;gap:var(--sp-2);margin:0 0 var(--sp-2);font-size:var(--fs-sm);font-weight:500;color:var(--tx)}
+label.check input{width:auto;min-height:0;margin-top:3px;flex:none}
+/* hojas (modal): más opacas para que no se transparente el contenido de atrás */
+.modal>div{background:color-mix(in srgb,var(--bg) 97%,transparent)}

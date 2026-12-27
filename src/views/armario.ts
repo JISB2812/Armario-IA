@@ -18,14 +18,14 @@ export async function armario() {
   app.innerHTML = `
   <div class="row sb"><h1>Armario</h1><span class="pill acc">${items.length} prendas</span></div>
   <p class="sub">Fotografía varias prendas juntas: la IA las separa, cataloga y evalúa su estado. <a href="#/inventario">Ver inventario →</a></p>
-  <label class="row" style="margin:0 0 8px;gap:8px;font-weight:500"><input type="checkbox" id="auto" style="width:auto;min-height:0" ${localStorage.getItem("armario-auto") === "1" ? "checked" : ""}> Guardar todo automáticamente (las dudosas quedan "por revisar")</label>
+  <label class="check"><input type="checkbox" id="auto" ${localStorage.getItem("armario-auto") === "1" ? "checked" : ""}> Guardar todo automáticamente (las dudosas quedan "por revisar")</label>
   <button class="btn fab" id="addC">${icon("plus")} Agregar ropa</button>
-  <div class="row" style="flex-wrap:nowrap"><input id="q" type="search" aria-label="Buscar prendas" placeholder="Buscar prendas…" style="flex:1"><select id="so" aria-label="Ordenar" style="width:auto;flex:none">${[["recent", "Recientes"], ["worn", "Más usadas"], ["old", "Menos usadas"], ["name", "A–Z"]].map(([v, l]) => `<option value="${v}" ${sortBy === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+  <div class="row" style="flex-wrap:nowrap"><input id="q" type="search" aria-label="Buscar prendas" placeholder="Buscar prendas…" class="f1"><select id="so" aria-label="Ordenar" style="width:auto;flex:none">${[["recent", "Recientes"], ["worn", "Más usadas"], ["old", "Menos usadas"], ["name", "A–Z"]].map(([v, l]) => `<option value="${v}" ${sortBy === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
   <div class="chips" role="tablist">${cats.map((c) => `<span class="chip ${catFilter === c ? "on" : ""}" role="tab" tabindex="0" aria-selected="${catFilter === c}" data-c="${c}">${icon(c === "fav" ? "heart" : c === "casa" ? "home" : c === "rev" ? "check" : c, 16)}${c === "all" ? "Todo" : c === "fav" ? "Favoritas" : c === "rev" ? "Por revisar (" + items.filter((i) => i.review).length + ")" : c === "casa" ? "Para la casa" : AI.CAT_ES[c]}</span>`).join("")}</div>
-  ${catFilter === "rev" ? `<button class="btn sec sm" id="revAll" style="margin-bottom:8px">Marcar todas como revisadas</button>` : ""}
+  ${catFilter === "rev" ? `<button class="btn sec sm mb-2" id="revAll">Marcar todas como revisadas</button>` : ""}
   ${catFilter === "sleepwear" ? `<div class="chips" role="tablist" aria-label="Tipo de pijama">${(["all", "polera", "pantalon", "conjunto", "otro"] as const).filter((k) => k === "all" || items.some((i) => i.category === "sleepwear" && AI.sleepKind(i) === k)).map((k) => `<span class="chip small ${sleepSub === k ? "on" : ""}" role="tab" tabindex="0" aria-selected="${sleepSub === k}" data-s="${k}">${k === "all" ? "Todos" : AI.SLEEP_ES[k] + " (" + items.filter((i) => i.category === "sleepwear" && AI.sleepKind(i) === k).length + ")"}</span>`).join("")}</div>` : ""}
   <div id="scanOut"></div>
-  <div class="grid" id="grid" style="margin-top:10px"></div>`;
+  <div class="grid mt-2" id="grid"></div>`;
   const draw = () => {
     const q = $<HTMLInputElement>("#q").value.toLowerCase();
     const g = $("#grid");
@@ -38,8 +38,8 @@ export async function armario() {
       d.onclick = () => itemModal(i);
       g.appendChild(d);
     });
-    if (!items.length) g.innerHTML = `<div class="card empty" style="grid-column:1/-1"><div class="big">${icon("shirt", 30)}</div><p><b>Tu armario está vacío</b></p><p class="small mut">Toca «＋ Agregar ropa» y fotografía varias prendas juntas: la IA las separa y cataloga.</p></div>`;
-    else if (!g.children.length) g.innerHTML = `<p class="mut" style="grid-column:1/-1">Sin resultados. Prueba otra búsqueda o categoría.</p>`;
+    if (!items.length) g.innerHTML = `<div class="card empty span-all"><div class="big">${icon("shirt", 30)}</div><p><b>Tu armario está vacío</b></p><p class="small mut">Toca «＋ Agregar ropa» y fotografía varias prendas juntas: la IA las separa y cataloga.</p></div>`;
+    else if (!g.children.length) g.innerHTML = `<p class="mut span-all">Sin resultados. Prueba otra búsqueda o categoría.</p>`;
   };
   $$(".chip[data-s]").forEach((c) => { c.onclick = () => { sleepSub = c.dataset.s as any; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
   $$(".chip[data-c]").forEach((c) => { c.onclick = () => { catFilter = c.dataset.c!; sleepSub = "all"; armario(); }; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } }; });
@@ -132,7 +132,7 @@ export async function reviewDetected(src: string, imgW: number, imgH: number, fo
   return new Promise((res) => {
     const m = modal(`<h2>Detecté ${found.length} prenda(s)</h2><p class="small mut">Desmarca las que no quieras y corrige nombres si hace falta.</p>
     <div class="grid">${found.map((f, i) => `<div class="item ${dup[i] ? "" : "sel"}" data-i="${i}"><img src="${shown(i)}" data-im="${i}">${vers[i].orig ? `<button class="btn sec sm" data-tg="${i}" style="position:absolute;top:6px;right:6px;padding:4px 8px;font-size:11px">${mode[i] === "original" ? "Original" : "Fondo blanco"} ⇄</button>` : ""}<div class="meta"><input value="${esc(f.name)}" data-n="${i}" style="padding:6px;font-size:12.5px"><span class="small mut">${AI.CAT_ES[f.category]} · ${esc(f.material)}</span><div>${swatches(f.colors)}</div>${dup[i] ? `<span class="small" style="color:var(--bad)">Parece repetida: ${esc(dup[i]!.name)}</span><br>` : (f.confidence ?? 1) < 0.7 ? `<span class="small mut">IA con dudas: revisa categoría y material</span><br>` : ""}<span class="small ${f.condition === "manchada" || f.condition === "deteriorada" ? "" : "mut"}">${AI.COND_ES[f.condition || "buena"]}${f.conditionNote ? ": " + esc(f.conditionNote) : ""}</span><select data-u="${i}" style="padding:4px;font-size:12px;margin-top:4px"><option value="salir" ${f.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${f.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>`).join("")}</div>
-    <div class="row" style="margin-top:12px"><button class="btn sec" id="cx">Cancelar</button><button class="btn" id="ok" style="flex:1">Guardar seleccionadas</button></div>`);
+    <div class="row mt-3"><button class="btn sec" id="cx">Cancelar</button><button class="btn f1" id="ok">Guardar seleccionadas</button></div>`);
     const sel = new Set(found.map((_, i) => i).filter((i) => !dup[i]));
     $$(".item[data-i]", m).forEach((el) => el.addEventListener("click", (e) => {
       if (["INPUT", "SELECT", "OPTION"].includes((e.target as HTMLElement).tagName)) return;
@@ -163,32 +163,32 @@ export async function reviewDetected(src: string, imgW: number, imgH: number, fo
 export function itemModal(i: Item) {
   const m = modal(`<img src="${i.img}" style="width:100%;max-height:45vh;object-fit:contain;background:#f3f1ec;border-radius:12px">
   <label>Nombre</label><input id="n" value="${esc(i.name)}">
-  <div class="row"><div style="flex:1"><label>Categoría</label><select id="c">${AI.CATS.map((c) => `<option value="${c}" ${c === i.category ? "selected" : ""}>${AI.CAT_ES[c]}</option>`).join("")}</select></div>
-  <div style="flex:1"><label>Formalidad (1-5)</label><input id="f" type="number" min="1" max="5" value="${i.formality}"></div></div>
-  <div class="row"><div style="flex:1"><label>Estado</label><select id="cd">${AI.CONDITIONS.map((c) => `<option value="${c}" ${(i.condition || "buena") === c ? "selected" : ""}>${AI.COND_ES[c]}</option>`).join("")}</select></div>
-  <div style="flex:1"><label>Uso</label><select id="us"><option value="salir" ${i.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${i.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>
-  <input id="cn" placeholder="Defecto visible (mancha, hoyo, desgaste…)" value="${esc(i.conditionNote || "")}" style="margin-top:6px">
-  <details class="more" style="margin-top:8px"><summary>Reevaluar con IA</summary>
+  <div class="row"><div class="f1"><label>Categoría</label><select id="c">${AI.CATS.map((c) => `<option value="${c}" ${c === i.category ? "selected" : ""}>${AI.CAT_ES[c]}</option>`).join("")}</select></div>
+  <div class="f1"><label>Formalidad (1-5)</label><input id="f" type="number" min="1" max="5" value="${i.formality}"></div></div>
+  <div class="row"><div class="f1"><label>Estado</label><select id="cd">${AI.CONDITIONS.map((c) => `<option value="${c}" ${(i.condition || "buena") === c ? "selected" : ""}>${AI.COND_ES[c]}</option>`).join("")}</select></div>
+  <div class="f1"><label>Uso</label><select id="us"><option value="salir" ${i.usage !== "casa" ? "selected" : ""}>Para salir</option><option value="casa" ${i.usage === "casa" ? "selected" : ""}>Para la casa</option></select></div></div>
+  <input id="cn" placeholder="Defecto visible (mancha, hoyo, desgaste…)" value="${esc(i.conditionNote || "")}" class="mt-2">
+  <details class="more mt-2"><summary>Reevaluar con IA</summary>
     <textarea id="rn" placeholder="Nota para la IA (ej: tiene una mancha de aceite en la manga izquierda)">${esc(i.evalNote || "")}</textarea>
-    <div id="rth" class="row" style="margin-top:6px"></div>
-    <div class="row" style="margin-top:6px"><button class="btn sec sm" id="rph">📷 Foto de detalle</button><button class="btn sm" id="rgo" style="flex:1">✦ Reevaluar</button></div>
+    <div id="rth" class="row mt-2"></div>
+    <div class="row mt-2"><button class="btn sec sm" id="rph">📷 Foto de detalle</button><button class="btn sm f1" id="rgo">✦ Reevaluar</button></div>
     <div id="rout"></div></details>
-  <label>Colores</label><div id="cols"></div><button class="btn sec sm" id="addCol" style="margin-top:6px">+ Color</button>
-  <div class="row"><div style="flex:1"><label>Subcategoría</label><input id="sub" list="sbl" value="${esc(i.subcategory)}"><datalist id="sbl"></datalist></div><div style="flex:1"><label>Material</label><input id="mat" value="${esc(i.material)}"></div></div>
-  <div class="row"><div style="flex:1"><label>Calce</label><input id="fit" value="${esc(i.fit)}"></div><div style="flex:1"><label>Patrón</label><input id="pat" value="${esc(i.pattern)}"></div></div>
+  <label>Colores</label><div id="cols"></div><button class="btn sec sm mt-2" id="addCol">+ Color</button>
+  <div class="row"><div class="f1"><label>Subcategoría</label><input id="sub" list="sbl" value="${esc(i.subcategory)}"><datalist id="sbl"></datalist></div><div class="f1"><label>Material</label><input id="mat" value="${esc(i.material)}"></div></div>
+  <div class="row"><div class="f1"><label>Calce</label><input id="fit" value="${esc(i.fit)}"></div><div class="f1"><label>Patrón</label><input id="pat" value="${esc(i.pattern)}"></div></div>
   <label>Temporadas</label><div id="seas">${["primavera", "verano", "otoño", "invierno"].map((t) => `<span class="chip ${i.seasons.includes(t) ? "on" : ""}" data-t="${t}">${t}</span>`).join("")}</div>
   <label>Estilos (separados por coma)</label><input id="sty" value="${esc(i.styles.join(", "))}">
   <p class="small mut" style="margin:6px 0 0">${i.wornCount ? `Usada ${i.wornCount} ${i.wornCount === 1 ? "vez" : "veces"}${i.lastWorn ? ` · última: ${new Date(i.lastWorn).toLocaleDateString("es")}` : ""}` : "Aún sin usar"}</p>
   <label>Notas</label><textarea id="no">${esc(i.notes)}</textarea>
-  <div class="row" style="margin-top:12px">
+  <div class="row mt-3">
     <button class="btn sec sm" id="fav">${i.favorite ? "★ Favorita" : "☆ Favorita"}</button>
     <button class="btn sec sm" id="worn">✓ La usé hoy</button>
     <button class="btn sec sm" id="mk">✦ Outfits con esta</button>
     <button class="btn bad sm" id="del">Eliminar</button>
   </div>
-  <div class="row" style="margin-top:8px"><button class="btn sec sm" id="tgl" style="flex:1;${i.imgAlt ? "" : "display:none"}">🔁 Foto: ${i.imgMode === "original" ? "Original" : "Fondo blanco"} (tocar para cambiar)</button></div>
-  <div class="row" style="margin-top:8px"><button class="btn sec sm" id="rep">📷 Cambiar foto</button><button class="btn sec sm" id="cln">✨ Fondo blanco y encuadre</button></div>
-  <button class="btn wide" id="sv" style="margin-top:12px">Guardar</button>`);
+  <div class="row mt-2"><button class="btn sec sm" id="tgl" style="flex:1;${i.imgAlt ? "" : "display:none"}">🔁 Foto: ${i.imgMode === "original" ? "Original" : "Fondo blanco"} (tocar para cambiar)</button></div>
+  <div class="row mt-2"><button class="btn sec sm" id="rep">📷 Cambiar foto</button><button class="btn sec sm" id="cln">✨ Fondo blanco y encuadre</button></div>
+  <button class="btn wide mt-3" id="sv">Guardar</button>`);
   $("#cd", m).onchange = () => { const v = $<HTMLSelectElement>("#cd", m).value; if (v === "manchada" || v === "deteriorada") $<HTMLSelectElement>("#us", m).value = "casa"; };
   const sbl = () => { $("#sbl", m).innerHTML = $<HTMLSelectElement>("#c", m).value === "sleepwear" ? ["Polera", "Pantalón", "Conjunto"].map((x) => `<option value="${x}">`).join("") : ""; };
   sbl(); $("#c", m).addEventListener("change", sbl);
@@ -203,12 +203,12 @@ export function itemModal(i: Item) {
     await guard($("#rout", m), "La IA está reevaluando la prenda…", async () => {
       const r = await AI.reassessItem(i, i.evalNote || "", detail);
       $<HTMLSelectElement>("#cd", m).value = r.condition; $<HTMLSelectElement>("#us", m).value = r.condition === "manchada" || r.condition === "deteriorada" ? "casa" : r.usage; $<HTMLInputElement>("#cn", m).value = r.conditionNote;
-      $("#rout", m).innerHTML = `<p class="small" style="margin-top:8px"><b>${AI.COND_ES[r.condition]}</b> — ${esc(r.verdict)}</p><p class="small mut">Revisa los campos de arriba y toca Guardar para aplicar.</p>`;
+      $("#rout", m).innerHTML = `<p class="small mt-2"><b>${AI.COND_ES[r.condition]}</b> — ${esc(r.verdict)}</p><p class="small mut">Revisa los campos de arriba y toca Guardar para aplicar.</p>`;
     });
   };
   let cols = i.colors.map((c) => ({ ...c, hex: G.normHex(c.hex) || "#808080" }));
   const drawCols = () => {
-    $("#cols", m).innerHTML = cols.map((c, k) => `<div class="row" style="margin-bottom:4px"><input type="color" data-ch="${k}" value="${c.hex}" style="width:48px;padding:2px;flex:none"><input data-cn="${k}" value="${esc(c.name)}" style="flex:1"><button class="btn bad sm" data-cd="${k}">✕</button></div>`).join("");
+    $("#cols", m).innerHTML = cols.map((c, k) => `<div class="row" style="margin-bottom:4px"><input type="color" data-ch="${k}" value="${c.hex}" style="width:48px;padding:2px;flex:none"><input data-cn="${k}" value="${esc(c.name)}" class="f1"><button class="btn bad sm" data-cd="${k}">✕</button></div>`).join("");
     $$("[data-ch]", m).forEach((el) => (el.oninput = () => { const k = Number((el as HTMLElement).dataset.ch); cols[k].hex = (el as HTMLInputElement).value; cols[k].name = G.colorName(cols[k].hex); $<HTMLInputElement>(`[data-cn="${k}"]`, m).value = cols[k].name; }));
     $$("[data-cn]", m).forEach((el) => (el.oninput = () => { cols[Number((el as HTMLElement).dataset.cn)].name = (el as HTMLInputElement).value; }));
     $$("[data-cd]", m).forEach((el) => (el.onclick = () => { cols.splice(Number((el as HTMLElement).dataset.cd), 1); drawCols(); }));
