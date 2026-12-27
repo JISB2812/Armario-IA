@@ -27,9 +27,9 @@ export async function inicio() {
   const old = stale(items.filter((i) => i.category !== "accessory"), 30).sort((a, b) => (a.lastWorn ?? a.updatedAt) - (b.lastWorn ?? b.updatedAt)).slice(0, 4);
   const now = new Date();
   app.innerHTML = `
-  <h1>${greeting(now.getHours())}</h1>
-  <p class="sub">${esc(now.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" }))}</p>
   <div class="card hero">
+    <h1>${greeting(now.getHours())}</h1>
+    <p class="sub">${esc(now.toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" }))}</p>
     <div class="wx small mut" id="wxl"></div>
     <h3 style="margin-top:8px">¿Qué me pongo hoy?</h3>
     <p class="small mut">La IA combina tu armario con el clima y lo que aprendió de tus gustos.</p>

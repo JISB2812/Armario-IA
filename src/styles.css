@@ -121,3 +121,57 @@ details.more{margin:12px 0}details.more>summary{cursor:pointer;color:var(--acc2)
 .item .cat{position:absolute;top:8px;left:8px;background:#ffffffd9;color:#1d1b17;border:1px solid #0000001a;border-radius:99px;font-size:11px;font-weight:600;padding:2px 8px}
 #app{animation:fade .15s}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.spin{animation:none;border-top-color:var(--line);border-right-color:var(--acc)}}
+
+/* ===== Sistema visual v3 ===== */
+/* 1) Grilla de 8 pt y escala tipográfica (razón 1.25 sobre 16 px) */
+:root{
+  --sp-1:4px;--sp-2:8px;--sp-3:16px;--sp-4:24px;--sp-5:32px;--sp-6:48px;
+  --fs-xs:12px;--fs-sm:14px;--fs-md:16px;--fs-lg:20px;--fs-xl:25px;--fs-2xl:31px;--fs-hero:clamp(31px,8vw,39px);
+  --glass:color-mix(in srgb,var(--card) 58%,transparent);--glass-hi:rgba(255,255,255,.10);--glass-line:color-mix(in srgb,var(--tx) 13%,transparent);
+  --glow1:color-mix(in srgb,var(--acc) 24%,transparent);--glow2:rgba(110,124,255,.16);--glow3:color-mix(in srgb,var(--acc) 14%,transparent);
+}
+:root[data-theme=light]{--glass-hi:rgba(255,255,255,.7);--glow1:color-mix(in srgb,var(--acc) 18%,transparent);--glow2:rgba(110,124,255,.10);--glow3:color-mix(in srgb,var(--acc) 10%,transparent)}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--glass-hi:rgba(255,255,255,.7);--glow1:color-mix(in srgb,var(--acc) 18%,transparent);--glow2:rgba(110,124,255,.10);--glow3:color-mix(in srgb,var(--acc) 10%,transparent)}}
+html,body{font-size:var(--fs-md);overflow-x:clip}
+h1{font-size:var(--fs-2xl);margin:var(--sp-2) 0 var(--sp-1)}
+h2{font-size:var(--fs-lg);margin:var(--sp-5) 0 var(--sp-2)}
+h3{font-size:var(--fs-md);margin:var(--sp-3) 0 var(--sp-2)}
+.small,.kv{font-size:var(--fs-sm)}
+.sub{margin:0 0 var(--sp-3)}
+label{font-size:var(--fs-sm);margin:var(--sp-3) 0 var(--sp-2)}
+.pill,.chip.small,.item .tag,.item .cat{font-size:var(--fs-xs)}
+.card{padding:var(--sp-3);margin:var(--sp-3) 0}
+.card .card{box-shadow:none;background:var(--card2)} /* jerarquía: lo anidado se aplana */
+.grid{gap:var(--sp-3)}
+#app{padding:var(--sp-2) var(--sp-3) 128px}
+.item .meta{padding:var(--sp-2) 12px 12px}
+
+/* 2) Luz ambiental: halos suaves de color detrás de todo */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(60% 38% at 12% -4%,var(--glow1),transparent 70%),radial-gradient(48% 36% at 104% 32%,var(--glow2),transparent 70%),radial-gradient(70% 40% at 50% 112%,var(--glow3),transparent 70%)}
+
+/* 3) Vidrio en capas: barra superior, pestañas, hojas y avisos */
+#topbar,#tabs,#toast,.modal>div{background:var(--glass);backdrop-filter:blur(22px) saturate(1.5);-webkit-backdrop-filter:blur(22px) saturate(1.5);border:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--sh)}
+#topbar{border-width:0 0 1px;box-shadow:inset 0 -1px 0 var(--glass-hi)}
+#toast{color:var(--tx)}
+.modal{background:rgba(6,7,10,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.modal>div{background:color-mix(in srgb,var(--bg) 78%,transparent);border-bottom:0}
+#gear{background:var(--glass);border-color:var(--glass-line)}
+#tabs,#toast{background:color-mix(in srgb,var(--card) 84%,transparent)}
+@media (prefers-reduced-transparency:reduce){body::before{display:none}#topbar,#tabs,#toast,.modal>div{background:var(--bg);backdrop-filter:none;-webkit-backdrop-filter:none}.modal{backdrop-filter:none}}
+
+/* 4) Hero a sangre: ocupa todo el ancho y pasa por debajo de la barra de vidrio */
+.card.hero{width:100vw;margin:calc(-1*(var(--sp-2) + 58px + env(safe-area-inset-top))) 0 var(--sp-4) calc(50% - 50vw);
+  padding:calc(58px + env(safe-area-inset-top) + var(--sp-4)) max(var(--sp-3),calc(50vw - 364px)) var(--sp-4);
+  border-radius:0 0 32px 32px;border-width:0 0 1px;box-shadow:var(--sh);
+  background:radial-gradient(80% 90% at 85% 0%,var(--glow1),transparent 70%),var(--hero)}
+.hero h1{font-size:var(--fs-hero);line-height:1.1;letter-spacing:-.8px;margin:0 0 var(--sp-1)}
+.hero .sub{margin-bottom:var(--sp-3)}.hero .sub::first-letter{text-transform:uppercase}
+.hero #today{min-height:52px;font-size:var(--fs-md);border-radius:16px}
+@media (min-width:760px){.card.hero{margin-top:calc(-1*(14px + 58px + env(safe-area-inset-top)))}}
+
+/* 5) Jerarquía visual: un solo CTA primario por zona, lo secundario baja de tono */
+.btn.sec,.qa{box-shadow:none}
+.qa{padding:var(--sp-3);gap:12px;background:var(--glass);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.kpi b{font-size:var(--fs-xl)}
+.item{border-radius:20px}
