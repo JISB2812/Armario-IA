@@ -19,16 +19,16 @@ export function outfitCard(o: Outfit, map: Map<string, Item>) {
   const its = o.itemIds.map((id) => map.get(id)).filter(Boolean) as Item[];
   const sorted = sortByLayer(its); its.splice(0, its.length, ...sorted);
   const open = new Set(o.openIds || []);
-  d.innerHTML = `<div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(o.title)}</h3><span class="pill acc">${o.score}/10</span></div>
+  d.innerHTML = `<div class="row jsb"><h3 class="m0">${esc(o.title)}</h3><span class="pill acc">${o.score}/10</span></div>
   <p class="small mut">${esc(o.occasion)}</p>
-  <div class="fit" style="margin:8px 0">${its.map((i) => `<div><img src="${i.img}"><div class="lbl">${esc(i.name)}${open.has(i.id) ? " · abierta" : ""}</div></div>`).join("")}</div>
+  <div class="fit my-2">${its.map((i) => `<div><img src="${i.img}"><div class="lbl">${esc(i.name)}${open.has(i.id) ? " · abierta" : ""}</div></div>`).join("")}</div>
   ${o.layering ? `<p class="small"><b>Capas:</b> ${esc(o.layering)}</p>` : ""}${o.colorNote ? `<p class="small mut">Color: ${esc(o.colorNote)}</p>` : ""}
-  ${o.tryOnImg ? `<img class="res" src="${o.tryOnImg}" style="margin:8px 0">` : ""}
+  ${o.tryOnImg ? `<img class="res my-2" src="${o.tryOnImg}">` : ""}
   <p>${esc(o.why)}</p>${o.stylingTips?.length ? `<details class="more"><summary>Tips de estilo</summary>${list(o.stylingTips)}</details>` : ""}
   ${o.missing?.length ? `<p class="small mut">Lo mejoraría: ${esc(o.missing.join(", "))}</p>` : ""}
   <div class="stars" title="Tu nota enseña a la IA">${[1, 2, 3, 4, 5].map((n) => `<button data-s="${n}" class="${(o.rating || 0) >= n ? "on" : ""}">★</button>`).join("")}</div>
-  <input class="fb" placeholder="¿Qué te gustó o no? (la IA aprende de esto)" value="${esc(o.feedback || "")}" style="margin-top:4px">
-  <div class="row" style="margin-top:8px">
+  <input class="fb mt-1" placeholder="¿Qué te gustó o no? (la IA aprende de esto)" value="${esc(o.feedback || "")}">
+  <div class="row mt-2">
     <button class="btn sm ${o.saved ? "sec" : ""}" data-a="save">${o.saved ? "✓ Guardado" : "Guardar"}</button>
     <button class="btn sm sec" data-a="worn">Lo usé hoy</button>
     <button class="btn sm sec" data-a="share">📤 Compartir</button>
@@ -71,7 +71,7 @@ export function outfitCard(o: Outfit, map: Map<string, Item>) {
       await guard($(".tryOut", d), "Generando foto tuya con el outfit (fal.ai)…", async () => {
         o.tryOnImg = await tryOnOutfit(body.front!, its.map((i) => ({ img: i.img, name: i.name })));
         await put("outfits", o);
-        $(".tryOut", d).innerHTML = `<img class="res" src="${o.tryOnImg}" style="margin-top:8px"><p class="small mut">Imagen generada por IA: referencial, puede alterar detalles.</p>`;
+        $(".tryOut", d).innerHTML = `<img class="res mt-2" src="${o.tryOnImg}"><p class="small mut">Imagen generada por IA: referencial, puede alterar detalles.</p>`;
       });
     }
   });
@@ -107,10 +107,10 @@ export async function outfits() {
       ${must ? `<p class="small">Incluir: <b>${esc(must.name)}</b></p>` : ""}
       <details class="more"><summary>Más opciones</summary>
       <label>Capas hoy</label><select id="ly"><option value="">Según mi preferencia</option><option value="poco">Pocas capas</option><option value="normal">Normal</option><option value="capas">Más capas (camisa abierta, overshirt…)</option></select>
-      <label>Clima</label><div class="row"><input id="wx" style="flex:1" placeholder="vacío = automático"><button class="btn sm sec" id="gw">🌤 Auto</button></div>
+      <label>Clima</label><div class="row"><input id="wx" class="f1" placeholder="vacío = automático"><button class="btn sm sec" id="gw">🌤 Auto</button></div>
       <label>Estilo / ánimo (opcional)</label><input id="md" placeholder="ej: elegante pero cómodo, monocromo">
       <label>Cantidad</label><select id="ct"><option>3</option><option>5</option><option>1</option></select></details>
-      <button class="btn wide" id="go" style="margin-top:12px">✦ Crear outfits</button></div><div id="out"></div>`;
+      <button class="btn wide mt-3" id="go">✦ Crear outfits</button></div><div id="out"></div>`;
     $$(".chip[data-oc]").forEach((c) => (c.onclick = () => { $<HTMLInputElement>("#oc").value = c.dataset.oc!; $("#go").click(); }));
     $("#gw").onclick = async () => { $<HTMLInputElement>("#wx").value = "Obteniendo…"; $<HTMLInputElement>("#wx").value = await weather().catch(() => "") || ""; if (!$<HTMLInputElement>("#wx").value) toast("No pude obtener el clima; agrega tu ciudad en Ajustes"); };
     $("#go").onclick = () => guard($("#out"), "La IA está combinando tu armario…", async () => {
@@ -129,7 +129,7 @@ export async function outfits() {
     outs.forEach((o) => pane.appendChild(outfitCard(o, map)));
   } else {
     pane.innerHTML = `<div class="card"><label>Enfoque (opcional)</label><input id="fx" placeholder="ej: verme más profesional, look para verano, renovar sin gastar mucho">
-    <button class="btn wide" id="st" style="margin-top:10px">✦ Proponer estilos</button></div><div id="sOut"></div>`;
+    <button class="btn wide mt-2" id="st">✦ Proponer estilos</button></div><div id="sOut"></div>`;
     $("#st").onclick = () => guard($("#sOut"), "Diseñando estilos para ti…", async () => {
       const r = await AI.suggestStyles($<HTMLInputElement>("#fx").value);
       $("#sOut").innerHTML = r.styles.map((s) => `<div class="card"><h3>${esc(s.name)}</h3><p>${esc(s.description)}</p><p class="mut">${esc(s.whyForYou)}</p>

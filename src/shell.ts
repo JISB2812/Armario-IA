@@ -30,9 +30,9 @@ export function onboarding() {
   const m = modal(`<div class="onb" id="ob"></div>`);
   const draw = () => {
     const [ic, t, d] = slides[i];
-    $("#ob", m).innerHTML = `<div class="big">${icon(ic, 34)}</div><h1 style="margin:6px 0">${t}</h1><p class="mut">${d}</p>
+    $("#ob", m).innerHTML = `<div class="big">${icon(ic, 34)}</div><h1 class="my-2">${t}</h1><p class="mut">${d}</p>
     <div class="dots">${slides.map((_, k) => `<i class="${k === i ? "on" : ""}"></i>`).join("")}</div>
-    <div class="row" style="justify-content:center"><button class="btn ghost" id="obs">Omitir</button><button class="btn" id="obn">${i === slides.length - 1 ? "Empezar" : "Siguiente"}</button></div>`;
+    <div class="row jc"><button class="btn ghost" id="obs">Omitir</button><button class="btn" id="obn">${i === slides.length - 1 ? "Empezar" : "Siguiente"}</button></div>`;
     $("#obs", m).onclick = () => m.remove();
     $("#obn", m).onclick = () => {
       if (i === slides.length - 1) { m.remove(); if (!AI.hasKey()) location.hash = "#/ajustes"; }
