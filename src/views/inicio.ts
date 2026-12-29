@@ -6,6 +6,7 @@ import * as AI from "../ai";
 import { icon } from "../icons";
 import { esc, cacheGet, greeting, stale, backupDue } from "../util";
 import { $, app, toast, guard, swatches, S, standalone, installApp } from "../ui";
+import { T } from "../text";
 
 // ======================= INICIO =======================
 
@@ -62,7 +63,7 @@ export async function inicio() {
   const cached = cacheGet(localStorage.getItem("armario-weather"), 6 * 3600_000);
   if (cached) showWx(cached);
   else if (s.city) weather().then(showWx).catch(() => {});
-  else { wxl.innerHTML = `<button class="btn sm sec" id="wxb">${icon("sun", 16)} Ver el clima de hoy</button>`; $("#wxb").onclick = async () => { wxl.textContent = "Buscando clima…"; showWx((await weather().catch(() => "")) || ""); if (!wxl.innerHTML) toast("No pude obtener el clima. Agrega tu ciudad en Ajustes."); }; }
+  else { wxl.innerHTML = `<button class="btn sm sec" id="wxb">${icon("sun", 16)} Ver el clima de hoy</button>`; $("#wxb").onclick = async () => { wxl.textContent = "Buscando clima…"; showWx((await weather().catch(() => "")) || ""); if (!wxl.innerHTML) toast(T.noPudeObtenerEl2); }; }
   $("#today").onclick = async () => {
     const box = $("#todayOut");
     await guard(box, "Revisando el clima y tu armario…", async () => {

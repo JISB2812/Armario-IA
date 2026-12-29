@@ -3,6 +3,7 @@ import * as AI from "../ai";
 import { esc } from "../util";
 import { previewHair } from "../gen";
 import { $, $$, app, toast, guard, pickFiles, list, seg, fileToImage, scanFace, photoConsent } from "../ui";
+import { T } from "../text";
 
 // ======================= PELO =======================
 export async function pelo() {
@@ -44,7 +45,7 @@ export async function pelo() {
       <div class="pv">${pv ? `<img class="res mt-2" src="${pv.img}">` : ""}</div></div>`;
     }).join("")}
     ${a.avoid?.length ? `<div class="card"><h3>Evitar</h3>${list(a.avoid)}</div>` : ""}`;
-    $$("[data-copy]").forEach((b) => (b.onclick = () => { const r = a.recommendations[Number(b.dataset.copy)]; navigator.clipboard?.writeText(`${r.name}: ${r.barberInstructions}`); toast("Copiado"); }));
+    $$("[data-copy]").forEach((b) => (b.onclick = () => { const r = a.recommendations[Number(b.dataset.copy)]; navigator.clipboard?.writeText(`${r.name}: ${r.barberInstructions}`); toast(T.copiado); }));
     $$("[data-pv]").forEach((b) => (b.onclick = () => {
       const r = a.recommendations[Number(b.dataset.pv)];
       const box = b.closest(".card")!.querySelector(".pv") as HTMLElement;
@@ -58,7 +59,7 @@ export async function pelo() {
   };
   show();
   $("#an").onclick = () => {
-    if (!f.photo) return toast("Primero toma una selfie");
+    if (!f.photo) return toast(T.primeroTomaUnaSelfie);
     if (!photoConsent()) return;
     guard($("#hOut"), "La IA está analizando tu rostro y tipo de pelo…", async () => {
       f.analysis = await AI.analyzeHair(f, $<HTMLInputElement>("#wish").value);

@@ -3,6 +3,7 @@ import { all, put, getRec, remove, type Item, type Inventory, type InvSnap } fro
 import * as AI from "../ai";
 import { esc } from "../util";
 import { $, $$, app, buzz, toast, guard, list } from "../ui";
+import { T } from "../text";
 
 // ======================= INVENTARIO =======================
 // Cantidades mínimas razonables (heurística local, gratis). Solo cuenta ropa en buen estado.
@@ -46,13 +47,13 @@ export async function inventario() {
     inv.snaps = [...inv.snaps, snap].slice(-60);
     await put("profile", inv);
   };
-  $("#snap").onclick = async () => { await save(); toast("Registro guardado"); inventario(); };
+  $("#snap").onclick = async () => { await save(); toast(T.registroGuardado); inventario(); };
   $$("[data-open]").forEach((el) => (el.onclick = () => { const it = items.find((x) => x.id === (el as HTMLElement).dataset.open); if (it) itemModal(it); }));
-  $$("[data-home]").forEach((el) => (el.onclick = async () => { const it = items.find((x) => x.id === (el as HTMLElement).dataset.home)!; it.usage = "casa"; await put("items", it); toast("Marcada para la casa"); inventario(); }));
+  $$("[data-home]").forEach((el) => (el.onclick = async () => { const it = items.find((x) => x.id === (el as HTMLElement).dataset.home)!; it.usage = "casa"; await put("items", it); toast(T.marcadaParaLaCasa); inventario(); }));
   $$("[data-del]").forEach((el) => (el.onclick = async () => {
     const it = items.find((x) => x.id === (el as HTMLElement).dataset.del)!; const snap = { ...it };
     await remove("items", it.id); buzz(20); inventario();
-    toast("Prenda eliminada", 6000, { label: "Deshacer", fn: async () => { await put("items", snap as Item); inventario(); } });
+    toast(T.prendaEliminada, 6000, { label: "Deshacer", fn: async () => { await put("items", snap as Item); inventario(); } });
   }));
   const as = document.getElementById("assess");
   if (as) as.onclick = async () => {

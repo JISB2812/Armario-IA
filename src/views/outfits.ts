@@ -7,6 +7,7 @@ import { esc } from "../util";
 import { sortByLayer } from "../stylist";
 import { tryOnOutfit } from "../gen";
 import { $, $$, app, buzz, toast, guard, swatches, list, render, S, viewPhoto } from "../ui";
+import { T } from "../text";
 
 // ======================= OUTFITS & ESTILOS =======================
 let outTab: "crear" | "guardados" | "estilos" = "crear";
@@ -51,24 +52,24 @@ export function outfitCard(o: Outfit, map: Map<string, Item>) {
     if (a === "worn") {
       o.worn = [...(o.worn || []), Date.now()]; o.saved = true; await put("outfits", o);
       for (const i of its) { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); }
-      toast("Registrado en tu historial"); maybeLearn();
+      toast(T.registradoEnTuHistorial); maybeLearn();
     }
     if (a === "del") {
       const snap = { ...o };
       await remove("outfits", o.id); d.remove(); buzz(20);
-      toast("Outfit eliminado", 6000, { label: "Deshacer", fn: async () => { await put("outfits", snap as Outfit); render(); } });
+      toast(T.outfitEliminado, 6000, { label: "Deshacer", fn: async () => { await put("outfits", snap as Outfit); render(); } });
     }
     if (a === "share") {
       await guard(null, "", async () => {
         const blob = await outfitCollage(o.title, o.occasion, its.map((i) => ({ src: i.thumb || i.img, label: i.name })));
         const file = new File([blob], "outfit.jpg", { type: "image/jpeg" });
         if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: o.title, text: o.why }); } catch (e: any) { if (e?.name !== "AbortError") throw e; } }
-        else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = "outfit.jpg"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000); toast("Imagen descargada"); }
+        else { const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = "outfit.jpg"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000); toast(T.imagenDescargada); }
       });
     }
     if (a === "try") {
       const body = await getRec<Body>("profile", "body");
-      if (!body?.front) return toast("Primero escanea tu cuerpo (foto frontal).");
+      if (!body?.front) return toast(T.primeroEscaneaTuCuerpo);
       await guard($(".tryOut", d), "Generando foto tuya con el outfit (fal.ai)…", async () => {
         o.tryOnImg = await tryOnOutfit(body.front!, its.map((i) => ({ img: i.img, name: i.name })));
         await put("outfits", o);
@@ -87,7 +88,7 @@ export async function maybeLearn() {
   learning = true;
   try {
     const r = await AI.learnTaste();
-    if (r) { pref.aiProfile = r.profile; await put("profile", pref); localStorage.setItem("armario-learned", String(outs.length)); toast("✦ La IA actualizó tu perfil de gustos"); }
+    if (r) { pref.aiProfile = r.profile; await put("profile", pref); localStorage.setItem("armario-learned", String(outs.length)); toast(T.laIaActualizoTu); }
   } catch (e) { console.warn(e); } finally { learning = false; }
 }
 
@@ -117,7 +118,7 @@ export async function outfits() {
       <button class="btn wide mt-3" id="go">✦ Crear outfits</button></div><div id="out"></div>`;
     $$(".chip[data-sc]").forEach((c) => { const pick = () => { scope = c.dataset.sc as AI.Scope; $$(".chip[data-sc]").forEach((x) => { x.classList.toggle("on", x === c); x.setAttribute("aria-checked", String(x === c)); }); }; c.onclick = pick; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } }; });
     $$(".chip[data-oc]").forEach((c) => (c.onclick = () => { $<HTMLInputElement>("#oc").value = c.dataset.oc!; $("#go").click(); }));
-    $("#gw").onclick = async () => { $<HTMLInputElement>("#wx").value = "Obteniendo…"; $<HTMLInputElement>("#wx").value = await weather().catch(() => "") || ""; if (!$<HTMLInputElement>("#wx").value) toast("No pude obtener el clima; agrega tu ciudad en Ajustes"); };
+    $("#gw").onclick = async () => { $<HTMLInputElement>("#wx").value = "Obteniendo…"; $<HTMLInputElement>("#wx").value = await weather().catch(() => "") || ""; if (!$<HTMLInputElement>("#wx").value) toast(T.noPudeObtenerEl); };
     $("#go").onclick = () => guard($("#out"), "La IA está combinando tu armario…", async () => {
       const wx = $<HTMLInputElement>("#wx").value || (await weather().catch(() => ""));
       const lyOv = $<HTMLSelectElement>("#ly").value;
