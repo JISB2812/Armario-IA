@@ -91,6 +91,7 @@ export async function maybeLearn() {
   } catch (e) { console.warn(e); } finally { learning = false; }
 }
 
+let scope: AI.Scope = "salir";
 export async function outfits() {
   const items = await all<Item>("items");
   const map = new Map(items.map((i) => [i.id, i]));
@@ -103,6 +104,8 @@ export async function outfits() {
     const must = S.pendingMust; S.pendingMust = null;
     const myOcc = ((await getRec<Pref>("profile", "pref"))?.occasions || []).map((x) => x.trim()).filter(Boolean);
     pane.innerHTML = `<div class="card">
+      <label>¿Para qué es?</label>
+      <div class="row" id="sc" role="radiogroup">${(Object.keys(AI.SCOPE_ES) as AI.Scope[]).map((k) => `<span class="chip ${k === scope ? "on" : ""}" role="radio" tabindex="0" aria-checked="${k === scope}" data-sc="${k}">${{ salir: "🚶 Salir", casa: "🏠 Casa", deporte: "🏃 Deporte", dormir: "🌙 Dormir" }[k]}</span>`).join("")}</div>
       <label>Ocasión</label><input id="oc" placeholder="ej: oficina, cita, matrimonio de día, carrete, viaje, entrevista">
       <div class="row">${[...new Set([...(myOcc || []), "Trabajo", "Casual finde", "Cita", "Evento formal", "Deporte", "Viaje"])].slice(0, 9).map((x) => `<span class="chip" data-oc="${x}">${x}</span>`).join("")}</div>
       ${must ? `<p class="small">Incluir: <b>${esc(must.name)}</b></p>` : ""}
@@ -112,12 +115,13 @@ export async function outfits() {
       <label>Estilo / ánimo (opcional)</label><input id="md" placeholder="ej: elegante pero cómodo, monocromo">
       <label>Cantidad</label><select id="ct"><option>3</option><option>5</option><option>1</option></select></details>
       <button class="btn wide mt-3" id="go">✦ Crear outfits</button></div><div id="out"></div>`;
+    $$(".chip[data-sc]").forEach((c) => { const pick = () => { scope = c.dataset.sc as AI.Scope; $$(".chip[data-sc]").forEach((x) => { x.classList.toggle("on", x === c); x.setAttribute("aria-checked", String(x === c)); }); }; c.onclick = pick; c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } }; });
     $$(".chip[data-oc]").forEach((c) => (c.onclick = () => { $<HTMLInputElement>("#oc").value = c.dataset.oc!; $("#go").click(); }));
     $("#gw").onclick = async () => { $<HTMLInputElement>("#wx").value = "Obteniendo…"; $<HTMLInputElement>("#wx").value = await weather().catch(() => "") || ""; if (!$<HTMLInputElement>("#wx").value) toast("No pude obtener el clima; agrega tu ciudad en Ajustes"); };
     $("#go").onclick = () => guard($("#out"), "La IA está combinando tu armario…", async () => {
       const wx = $<HTMLInputElement>("#wx").value || (await weather().catch(() => ""));
       const lyOv = $<HTMLSelectElement>("#ly").value;
-      const r = await AI.suggestOutfits({ layering: lyOv as any, occasion: $<HTMLInputElement>("#oc").value, weather: wx, mood: $<HTMLInputElement>("#md").value, count: Number($<HTMLSelectElement>("#ct").value), mustInclude: must ? [must] : [] });
+      const r = await AI.suggestOutfits({ layering: lyOv as any, occasion: $<HTMLInputElement>("#oc").value, weather: wx, mood: $<HTMLInputElement>("#md").value, count: Number($<HTMLSelectElement>("#ct").value), scope, mustInclude: must ? [must] : [] });
       const out = $("#out");
       out.innerHTML = "";
       if ((r as any).fallback) toast("IA no disponible; usé el estilista local: " + String((r as any).fallback).slice(0, 80), 7000);

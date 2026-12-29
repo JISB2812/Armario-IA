@@ -165,6 +165,15 @@ export function sleepKind(i: { category: string; subcategory?: string; name?: st
 export const CONDITIONS = ["excelente", "buena", "desgastada", "manchada", "deteriorada"] as const;
 export const COND_ES: Record<string, string> = { excelente: "Excelente", buena: "Buena", desgastada: "Desgastada", manchada: "Manchada / sucia", deteriorada: "Deteriorada" };
 /** Fuera de los outfits para salir: ropa de casa, pijamas y ropa interior. */
+export type Scope = "salir" | "casa" | "deporte" | "dormir";
+export const SCOPE_ES: Record<Scope, string> = { salir: "Para salir", casa: "Para la casa", deporte: "Deporte", dormir: "Para dormir" };
+const noInner = (i: Item) => i.category !== "sleepwear" && i.category !== "underwear";
+const SPORT = /deport|gym|running|correr|buzo|zapatill|calza|jogger|sport|training/i;
+export const forScope = (i: Item, sc: Scope) =>
+  sc === "dormir" ? i.category === "sleepwear"
+  : sc === "casa" ? noInner(i) && (i.usage === "casa" || i.formality <= 2)
+  : sc === "deporte" ? noInner(i) && (i.styles.some((x) => SPORT.test(x)) || SPORT.test(`${i.name} ${i.subcategory}`))
+  : forOutfits(i);
 export const forOutfits = (i: Item) => i.usage !== "casa" && i.category !== "sleepwear" && i.category !== "underwear";
 export const defaultUsage = (category: string, condition?: string): "salir" | "casa" => (category === "sleepwear" || condition === "manchada" || condition === "deteriorada" ? "casa" : "salir");
 const ItemSchema = z.object({
@@ -311,16 +320,28 @@ const STYLIST_RULES = `REGLAS DE ESTILISTA (aplícalas siempre):
 - PROPORCIONES: prenda holgada arriba con abajo ajustado/recto (o al revés); fajar la polera de abajo si la capa de encima es larga.
 - Prioriza colores favoritos del usuario, nunca uses los que evita, no uses prendas de casa/manchadas/deterioradas, rota lo poco usado.
 - Sé ingenioso: en cada outfit propón un detalle que lo eleve (remangar, cuello abierto, cinturón a tono, calzado que cierre la paleta) y varía la fórmula entre outfits.`;
-export async function suggestOutfits(req: { occasion: string; weather: string; mood: string; count: number; mustInclude?: Item[]; layering?: "poco" | "normal" | "capas" }) {
-  const items = (await all<Item>("items")).filter(forOutfits);
-  if (items.length < 2) throw new Error("Necesitas al menos 2 prendas para salir (las de casa, pijamas y ropa interior no entran en los outfits).");
+function sleepOutfits(items: Item[], count: number) {
+  const k = (i: Item) => sleepKind(i);
+  const sets = items.filter((i) => k(i) === "conjunto"), tops = items.filter((i) => k(i) === "polera"), bots = items.filter((i) => k(i) === "pantalon");
+  const combos: string[][] = [...sets.map((i) => [i.id])];
+  for (const t of tops) for (const b of bots) combos.push([t.id, b.id]);
+  if (!combos.length) throw new Error("No tienes pijamas catalogados. Agrégalos en el armario como «Pijama / dormir».");
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const outfits = combos.sort(() => Math.random() - 0.5).slice(0, count).map((ids, n) => ({ title: `Pijama ${n + 1}`, occasion: "Dormir", itemIds: ids, why: "Combinación de tus prendas para dormir.", stylingTips: [] as string[], missing: [] as string[], score: 7, openIds: [] as string[], layering: ids.map((id) => byId.get(id)!.name).join(" + "), colorNote: "" }));
+  return { outfits, wardrobeGaps: [] as string[], fallback: undefined as string | undefined };
+}
+export async function suggestOutfits(req: { occasion: string; weather: string; mood: string; count: number; mustInclude?: Item[]; layering?: "poco" | "normal" | "capas"; scope?: Scope }) {
+  const scope = req.scope || "salir";
+  const items = (await all<Item>("items")).filter((i) => forScope(i, scope));
+  if (scope === "dormir") return sleepOutfits(items, req.count);
+  if (items.length < 2) throw new Error(scope === "salir" ? "Necesitas al menos 2 prendas para salir (las de casa, pijamas y ropa interior no entran en los outfits)." : `Necesitas al menos 2 prendas marcadas para «${SCOPE_ES[scope]}». Edita tus prendas (uso o estilo deportivo) y reintenta.`);
   const ctx = await userContext();
   const pref0 = await getRec<Pref>("profile", "pref");
   const pref = req.layering ? ({ ...(pref0 || {}), layering: req.layering } as Pref) : pref0;
   const sp = stylePrefs(pref), cl = parseWeather(req.weather);
   const recent = (await all<Outfit>("outfits")).filter((o) => o.worn?.length).slice(0, 10);
   const byId = new Map(items.map((i) => [i.id, i]));
-  const combos = buildCombos(items, { weather: req.weather, pref, must: req.mustInclude, limit: 8 });
+  const combos = buildCombos(items, { weather: req.weather, pref, must: req.mustInclude, limit: 8, anyUsage: scope !== "salir" });
   const finish = (os: any[]) => os.map((o) => {
     const fixed = repairOutfit(o.itemIds || [], byId, sp, cl);
     const open = (o.openIds || []).filter((id: string) => fixed.itemIds.includes(id));
@@ -350,6 +371,7 @@ ${combos.map((c, n) => `${n + 1}. ${c.itemIds.join("+")}${c.open.length ? ` (abi
 ${STYLIST_RULES}
 Capas recomendadas por el clima: ${layerTarget(cl, sp)} sobre la base.
 
+CONTEXTO DE USO: ${SCOPE_ES[scope]}${scope === "casa" ? " (cómodo y relajado, sin producción formal)" : scope === "deporte" ? " (ropa deportiva funcional)" : ""}.
 PEDIDO: ocasión "${req.occasion || "día a día"}"; clima: ${req.weather || "no especificado"}; estilo/ánimo: "${req.mood || "libre"}".${req.mustInclude?.length ? ` DEBE incluir: ${req.mustInclude.map((i) => i.id + " " + i.name).join(", ")}.` : ""}
 Crea ${req.count} outfits distintos usando SOLO ids del armario (cada outfit completo: arriba + abajo o vestido, calzado si hay, capas según clima). Aplica teoría del color, proporciones del cuerpo y lo aprendido del feedback (repite lo que puntuó alto, evita lo que puntuó bajo). Ordena del mejor al peor.` }], "low", "", 40_000);
   } catch (e: any) {
