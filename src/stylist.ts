@@ -165,10 +165,10 @@ export type Combo = { itemIds: string[]; open: string[]; score: number; check: C
 const pick = <T,>(a: T[], n: number) => a.slice(0, n);
 
 /** Genera combinaciones candidatas en el dispositivo (capas incluidas) y devuelve las mejores, variadas. */
-export function buildCombos(all: Item[], opts: { weather?: string; pref?: Partial<Pref> | null; must?: Item[]; formality?: [number, number]; limit?: number; now?: number } = {}): Combo[] {
+export function buildCombos(all: Item[], opts: { weather?: string; pref?: Partial<Pref> | null; must?: Item[]; formality?: [number, number]; limit?: number; now?: number; anyUsage?: boolean } = {}): Combo[] {
   const pref = stylePrefs(opts.pref), cl = parseWeather(opts.weather || ""), now = opts.now ?? Date.now();
   const fits = (i: Item) => !opts.formality || (i.formality >= opts.formality[0] && i.formality <= opts.formality[1]);
-  const ok = all.filter((i) => !["underwear", "sleepwear"].includes(i.category) && i.usage !== "casa" && fits(i));
+  const ok = all.filter((i) => !["underwear", "sleepwear"].includes(i.category) && (opts.anyUsage || i.usage !== "casa") && fits(i));
   const R = (r: Role) => ok.filter((i) => layerRole(i) === r);
   const bases = pick(R("base"), 14), mids = [null, ...pick(R("mid"), 8)], outers = [null, ...pick(R("outer"), 6)];
   const bottoms = pick(R("bottom"), 14), shoes = [null, ...pick(R("shoes"), 6)], dresses = pick(R("dress"), 8);
