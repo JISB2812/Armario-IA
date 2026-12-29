@@ -8,7 +8,7 @@ function session() {
   return (sess ??= (async () => {
     ort.env.wasm.wasmPaths = BASE + "ort/";
     ort.env.wasm.numThreads = 1;
-    ort.env.wasm.proxy = false;
+    ort.env.wasm.proxy = true; // inferencia en un Worker: la pantalla no se congela
     return ort.InferenceSession.create(BASE + "models/silueta.onnx", { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
   })().catch((e) => { sess = null; throw e; }));
 }
