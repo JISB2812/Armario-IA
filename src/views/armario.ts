@@ -5,7 +5,7 @@ import { sanitizeBox } from "../garment";
 import { makeThumb } from "../img";
 import { icon } from "../icons";
 import { esc, friendlyError } from "../util";
-import { $, $$, app, buzz, toast, guard, pickFiles, modal, swatches, S, fileToImage, normalizeFile, crop } from "../ui";
+import { $, $$, app, buzz, toast, guard, pickFiles, modal, viewPhoto, swatches, S, fileToImage, normalizeFile, crop } from "../ui";
 
 // ======================= ARMARIO =======================
 let catFilter = "all";
@@ -161,7 +161,7 @@ export async function reviewDetected(src: string, imgW: number, imgH: number, fo
 }
 
 export function itemModal(i: Item) {
-  const m = modal(`<img src="${i.img}" style="width:100%;max-height:45vh;object-fit:contain;background:#f3f1ec;border-radius:12px">
+  const m = modal(`<img id="mainimg" class="zoomable" src="${i.img}" style="width:100%;max-height:45vh;object-fit:contain;background:#f3f1ec;border-radius:12px">
   <label>Nombre</label><input id="n" value="${esc(i.name)}">
   <div class="row"><div class="f1"><label>Categoría</label><select id="c">${AI.CATS.map((c) => `<option value="${c}" ${c === i.category ? "selected" : ""}>${AI.CAT_ES[c]}</option>`).join("")}</select></div>
   <div class="f1"><label>Formalidad (1-5)</label><input id="f" type="number" min="1" max="5" value="${i.formality}"></div></div>
@@ -217,6 +217,7 @@ export function itemModal(i: Item) {
   $("#addCol", m).onclick = () => { cols.push({ name: "Gris", hex: "#808080" }); drawCols(); };
   const seasons = new Set(i.seasons);
   $$("#seas .chip", m).forEach((el) => (el.onclick = () => { const t = (el as HTMLElement).dataset.t!; seasons.has(t) ? seasons.delete(t) : seasons.add(t); el.classList.toggle("on"); }));
+  $<HTMLImageElement>("#mainimg", m).onclick = () => viewPhoto(i.img, i.name);
   const tgl = $("#tgl", m);
   const tglTxt = () => { tgl.textContent = `🔁 Foto: ${i.imgMode === "original" ? "Original" : "Fondo blanco"} (tocar para cambiar)`; tgl.style.display = i.imgAlt ? "" : "none"; };
   tgl.onclick = () => { const t = i.img; i.img = i.imgAlt!; i.imgAlt = t; i.imgMode = i.imgMode === "original" ? "blanco" : "original"; (m.querySelector("img") as HTMLImageElement).src = i.img; tglTxt(); };

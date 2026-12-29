@@ -86,3 +86,20 @@ export const render = () => renderImpl();
 export const standalone = () => matchMedia("(display-mode: standalone)").matches || (navigator as any).standalone;
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); S.installEvt = e; });
 export async function installApp() { if (!S.installEvt) return; S.installEvt.prompt(); await S.installEvt.userChoice.catch(() => {}); S.installEvt = null; render(); }
+
+/** Visor de foto a pantalla completa: toca para cerrar, doble toque o pellizco para acercar. */
+export function viewPhoto(src: string, alt = "") {
+  const v = document.createElement("div");
+  v.className = "viewer";
+  v.setAttribute("role", "dialog");
+  v.setAttribute("aria-label", "Foto ampliada");
+  v.innerHTML = `<img src="${src}" alt="${alt.replace(/"/g, "&quot;")}"><button class="btn sec sm vx" aria-label="Cerrar">✕</button>`;
+  const img = v.querySelector("img") as HTMLImageElement;
+  let z = 1;
+  img.ondblclick = (e) => { e.stopPropagation(); z = z > 1 ? 1 : 2.5; img.style.transform = `scale(${z})`; };
+  v.onclick = (e) => { if (e.target !== img || z === 1) v.remove(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { v.remove(); document.removeEventListener("keydown", onKey); } };
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(v);
+  return v;
+}
