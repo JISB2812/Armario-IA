@@ -6,6 +6,7 @@ import { makeThumb } from "../img";
 import { icon } from "../icons";
 import { esc, friendlyError } from "../util";
 import { $, $$, app, buzz, toast, guard, pickFiles, modal, viewPhoto, swatches, S, fileToImage, normalizeFile, crop } from "../ui";
+import { T } from "../text";
 
 // ======================= ARMARIO =======================
 let catFilter = "all";
@@ -196,7 +197,7 @@ export function itemModal(i: Item) {
   const drawTh = () => { $("#rth", m).innerHTML = detail.map((d, k) => `<span style="position:relative"><img src="${d}" style="width:56px;height:56px;object-fit:cover;border-radius:10px"><button class="btn bad sm" data-rd="${k}" style="position:absolute;top:-6px;right:-6px;padding:0 6px;min-height:0">✕</button></span>`).join(""); $$("[data-rd]", m).forEach((b) => (b.onclick = () => { detail.splice(Number((b as HTMLElement).dataset.rd), 1); drawTh(); })); };
   $("#rph", m).onclick = async () => {
     const fs = await pickFiles({ multiple: true });
-    await guard(null, "", async () => { for (const f of fs) { if (detail.length >= 3) { toast("Máximo 3 fotos de detalle"); break; } detail.push((await fileToImage(await normalizeFile(f), 1280, 0.88)).url); } drawTh(); });
+    await guard(null, "", async () => { for (const f of fs) { if (detail.length >= 3) { toast(T.maximo3FotosDe); break; } detail.push((await fileToImage(await normalizeFile(f), 1280, 0.88)).url); } drawTh(); });
   };
   $("#rgo", m).onclick = async () => {
     i.evalNote = $<HTMLTextAreaElement>("#rn", m).value.trim();
@@ -221,9 +222,9 @@ export function itemModal(i: Item) {
   const tgl = $("#tgl", m);
   const tglTxt = () => { tgl.textContent = `🔁 Foto: ${i.imgMode === "original" ? "Original" : "Fondo blanco"} (tocar para cambiar)`; tgl.style.display = i.imgAlt ? "" : "none"; };
   tgl.onclick = () => { const t = i.img; i.img = i.imgAlt!; i.imgAlt = t; i.imgMode = i.imgMode === "original" ? "blanco" : "original"; (m.querySelector("img") as HTMLImageElement).src = i.img; tglTxt(); };
-  const setImg = async (r: G.Cleaned) => { i.img = r.segmented ? r.url : i.img; if (r.segmented) { i.imgAlt = r.orig; i.imgMode = "blanco"; } (m.querySelector("img") as HTMLImageElement).src = i.img; tglTxt(); if (r.colors.length) { cols = G.mergeColors(r.colors, []); drawCols(); } if (!r.segmented) toast("No pude separar el fondo; dejé la foto sin cambios"); };
-  $("#cln", m).onclick = () => guard(null, "", async () => { await setImg(await G.cleanGarment(i.imgMode === "blanco" && i.imgAlt ? i.imgAlt : i.img)); toast("Fondo limpiado"); });
-  $("#rep", m).onclick = async () => { const [f] = await pickFiles(); if (!f) return; await guard(null, "", async () => { const im = await fileToImage(f, 1600, 0.92); await setImg(await G.cleanGarment(im.url)); toast("Foto reemplazada"); }); };
+  const setImg = async (r: G.Cleaned) => { i.img = r.segmented ? r.url : i.img; if (r.segmented) { i.imgAlt = r.orig; i.imgMode = "blanco"; } (m.querySelector("img") as HTMLImageElement).src = i.img; tglTxt(); if (r.colors.length) { cols = G.mergeColors(r.colors, []); drawCols(); } if (!r.segmented) toast(T.noPudeSepararEl); };
+  $("#cln", m).onclick = () => guard(null, "", async () => { await setImg(await G.cleanGarment(i.imgMode === "blanco" && i.imgAlt ? i.imgAlt : i.img)); toast(T.fondoLimpiado); });
+  $("#rep", m).onclick = async () => { const [f] = await pickFiles(); if (!f) return; await guard(null, "", async () => { const im = await fileToImage(f, 1600, 0.92); await setImg(await G.cleanGarment(im.url)); toast(T.fotoReemplazada); }); };
   $("#sv", m).onclick = async () => {
     i.review = false;
     Object.assign(i, { colors: cols.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), hex: c.hex })), subcategory: $<HTMLInputElement>("#sub", m).value, material: $<HTMLInputElement>("#mat", m).value, fit: $<HTMLInputElement>("#fit", m).value, pattern: $<HTMLInputElement>("#pat", m).value, seasons: [...seasons], styles: $<HTMLInputElement>("#sty", m).value.split(",").map((x) => x.trim()).filter(Boolean) });
@@ -232,11 +233,11 @@ export function itemModal(i: Item) {
     await put("items", i); m.remove(); armario();
   };
   $("#fav", m).onclick = async () => { i.favorite = !i.favorite; buzz(); await put("items", i); $("#fav", m).textContent = i.favorite ? "★ Favorita" : "☆ Favorita"; };
-  $("#worn", m).onclick = async () => { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); toast("Registrado"); };
+  $("#worn", m).onclick = async () => { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); toast(T.registrado); };
   $("#del", m).onclick = async () => {
     const snap = { ...i };
     await remove("items", i.id); m.remove(); armario(); buzz(20);
-    toast("Prenda eliminada", 6000, { label: "Deshacer", fn: async () => { await put("items", snap as Item); armario(); } });
+    toast(T.prendaEliminada, 6000, { label: "Deshacer", fn: async () => { await put("items", snap as Item); armario(); } });
   };
   $("#mk", m).onclick = () => { m.remove(); S.pendingMust = i; location.hash = "#/outfits"; };
 }

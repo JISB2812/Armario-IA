@@ -2,6 +2,7 @@ import { put, getRec, type Body, type Pref } from "../db";
 import * as AI from "../ai";
 import { esc } from "../util";
 import { $, app, toast, guard, pickFiles, swatches, list, seg, fileToImage, scanBody, sampleColors } from "../ui";
+import { T } from "../text";
 
 // ======================= CUERPO =======================
 export async function cuerpo() {
@@ -44,7 +45,7 @@ export async function cuerpo() {
     const sp = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
     Object.assign(pref, { style: $<HTMLInputElement>("#pStyle").value, likes: sp($<HTMLInputElement>("#pLikes").value), dislikes: sp($<HTMLInputElement>("#pDis").value), budget: $<HTMLInputElement>("#pBud").value, favColors: sp($<HTMLInputElement>("#pFav").value), avoidColors: sp($<HTMLInputElement>("#pAvoid").value), layering: $<HTMLSelectElement>("#pLay").value as any, boldness: $<HTMLSelectElement>("#pBold").value as any, occasions: sp($<HTMLInputElement>("#pOcc").value), notes: $<HTMLTextAreaElement>("#pNotes").value });
     await put("profile", pref);
-    toast("Preferencias guardadas");
+    toast(T.preferenciasGuardadas);
   };
   const show = (bb: Body, quality: string[] = []) => {
     const a = bb.analysis;
@@ -64,9 +65,9 @@ export async function cuerpo() {
   };
   if (b.updatedAt) show(b);
   $("#scan").onclick = async () => {
-    if (!front) return toast("Primero toma la foto frontal");
+    if (!front) return toast(T.primeroTomaLaFoto);
     const h = Number($<HTMLInputElement>("#h").value);
-    if (!(h > 100 && h < 230)) return toast("Ingresa tu altura en cm");
+    if (!(h > 100 && h < 230)) return toast(T.ingresaTuAlturaEn);
     await guard($("#res"), "Detectando tu pose y silueta en el dispositivo…", async () => {
       const sex = $<HTMLSelectElement>("#sex").value;
       const r = await scanBody(front!, side || null, h, sex);

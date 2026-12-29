@@ -5,6 +5,7 @@ import { icon } from "../icons";
 import { esc, formatBytes } from "../util";
 import { SETUP_SQL, signInGoogle, resetPassword, supaConf, signIn, signOut, wipeCloud, syncNow, session, resetClient } from "../sync";
 import { $, $$, app, toast, guard, S, standalone, installApp } from "../ui";
+import { T } from "../text";
 
 declare const __APP_VERSION__: string;
 
@@ -67,9 +68,9 @@ export async function ajustes() {
   const readAI = () => saveSettings({ provider: $<HTMLSelectElement>("#pv").value as any, geminiKey: $<HTMLInputElement>("#gk").value.trim(), geminiModel: $<HTMLSelectElement>("#gm").value, apiKey: $<HTMLInputElement>("#k").value.trim(), model: $<HTMLSelectElement>("#mo").value, city: $<HTMLInputElement>("#ci").value.trim(), photoMode: $<HTMLSelectElement>("#pm").value as any, detailPass: $<HTMLInputElement>("#dp").checked });
   $("#rk").onchange = () => { saveSettings({ rememberKeys: $<HTMLInputElement>("#rk").checked }); toast($<HTMLInputElement>("#rk").checked ? "Las claves se recordarán" : "Las claves se borrarán al cerrar la app"); };
   $("#pv").onchange = () => { const g = $<HTMLSelectElement>("#pv").value === "gemini"; $("#pgem").style.display = g ? "block" : "none"; $("#pcl").style.display = g ? "none" : "block"; };
-  $("#sv").onclick = () => { readAI(); toast("Guardado"); };
-  $("#tk").onclick = async () => { readAI(); await guard(null, "", async () => { await AI.testKey(); toast("✅ La API key funciona"); }); };
-  $("#sv2").onclick = () => { saveSettings({ falKey: $<HTMLInputElement>("#fk").value.trim(), falEditModel: $<HTMLInputElement>("#fm").value.trim() }); toast("Guardado"); };
+  $("#sv").onclick = () => { readAI(); toast(T.guardado); };
+  $("#tk").onclick = async () => { readAI(); await guard(null, "", async () => { await AI.testKey(); toast(T.laApiKeyFunciona); }); };
+  $("#sv2").onclick = () => { saveSettings({ falKey: $<HTMLInputElement>("#fk").value.trim(), falEditModel: $<HTMLInputElement>("#fm").value.trim() }); toast(T.guardado); };
   $("#sv3").onclick = () => { saveSettings({ sbUrl: $<HTMLInputElement>("#su").value.trim(), sbKey: $<HTMLInputElement>("#sk").value.trim() }); resetClient(); startSync(); ajustes(); };
   const auth = async (create: boolean) => guard(null, "", async () => {
     const r = await signIn($<HTMLInputElement>("#em").value.trim(), $<HTMLInputElement>("#pw").value, create);
@@ -77,26 +78,26 @@ export async function ajustes() {
     ajustes();
   });
   $("#gg") && ($("#gg").onclick = () => guard(null, "", signInGoogle));
-  $("#rp") && ($("#rp").onclick = () => guard(null, "", async () => { await resetPassword($<HTMLInputElement>("#em").value.trim()); toast("Te enviamos un enlace al correo", 4000); }));
+  $("#rp") && ($("#rp").onclick = () => guard(null, "", async () => { await resetPassword($<HTMLInputElement>("#em").value.trim()); toast(T.teEnviamosUnEnlace, 4000); }));
   $("#li") && ($("#li").onclick = () => auth(false));
   $("#su2") && ($("#su2").onclick = () => auth(true));
   $("#sn") && ($("#sn").onclick = () => guard(null, "", async () => toast("Sincronizado " + (await syncNow()))));
   $("#so") && ($("#so").onclick = async () => { await signOut(); ajustes(); });
   $("#wc") && ($("#wc").onclick = async () => {
     if (!confirm("¿Borrar de la nube todas tus prendas, outfits y fotos sincronizadas? Lo de este dispositivo se mantiene.")) return;
-    await guard(null, "", async () => { await wipeCloud(); toast("Datos de la nube borrados"); });
+    await guard(null, "", async () => { await wipeCloud(); toast(T.datosDeLaNube); });
   });
   $("#ex").onclick = async () => {
     const blob = new Blob([JSON.stringify(await exportAll())], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = `armario-ia-${new Date().toISOString().slice(0, 10)}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-    localStorage.setItem("armario-backup", String(Date.now())); toast("Respaldo descargado");
+    localStorage.setItem("armario-backup", String(Date.now())); toast(T.respaldoDescargado);
   };
   $("#wipe").onclick = async () => {
     if (!confirm("Se borrarán TODAS tus prendas, outfits, fotos y ajustes de este dispositivo. ¿Continuar?")) return;
     if (!confirm("Última confirmación: esta acción no se puede deshacer. ¿Borrar todo?")) return;
-    await wipeAll(); localStorage.clear(); toast("Datos borrados"); location.hash = "#/inicio"; setTimeout(() => location.reload(), 600);
+    await wipeAll(); localStorage.clear(); toast(T.datosBorrados); location.hash = "#/inicio"; setTimeout(() => location.reload(), 600);
   };
   navigator.storage?.estimate?.().then((e) => { const el = $("#stor"); if (el && e.usage != null) el.textContent = `Espacio usado: ${formatBytes(e.usage)}${e.quota ? ` de ${formatBytes(e.quota)}` : ""}`; });
   $("#im").onclick = () => {
@@ -104,6 +105,6 @@ export async function ajustes() {
     i.onchange = async () => { const f = i.files?.[0]; if (f) await guard(null, "", async () => toast(`${await importAll(JSON.parse(await f.text()))} registros importados`)); };
     i.click();
   };
-  $("#upd").onclick = async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); toast("Buscando… si hay versión nueva se recargará sola"); };
+  $("#upd").onclick = async () => { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); toast(T.buscandoSiHayVersion); };
 }
 

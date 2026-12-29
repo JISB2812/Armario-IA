@@ -4,6 +4,7 @@ import { icon } from "./icons";
 import { $, toast, render } from "./ui";
 import "./router";
 import { startSync, applyTheme, onboarding } from "./shell";
+import { T } from "./text";
 // ======================= SYNC STATE & SW =======================
 startSync();
 onChange(() => {});
@@ -26,7 +27,7 @@ if ("serviceWorker" in navigator && location.protocol === "https:") {
     setInterval(() => reg.update().catch(() => {}), 30 * 60_000);
     reg.addEventListener("updatefound", () => {
       const nw = reg.installing;
-      nw?.addEventListener("statechange", () => { if (nw.state === "installed" && navigator.serviceWorker.controller) { toast("✦ Nueva versión instalada"); } });
+      nw?.addEventListener("statechange", () => { if (nw.state === "installed" && navigator.serviceWorker.controller) { toast(T.nuevaVersionInstalada); } });
     });
   });
   let reloaded = false;
