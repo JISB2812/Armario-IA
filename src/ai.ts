@@ -171,7 +171,7 @@ const noInner = (i: Item) => i.category !== "sleepwear" && i.category !== "under
 const SPORT = /deport|gym|running|correr|buzo|zapatill|calza|jogger|sport|training/i;
 export const forScope = (i: Item, sc: Scope) =>
   sc === "dormir" ? i.category === "sleepwear"
-  : sc === "casa" ? noInner(i) && (i.usage === "casa" || i.formality <= 2)
+  : sc === "casa" ? noInner(i) && i.usage === "casa"
   : sc === "deporte" ? noInner(i) && (i.styles.some((x) => SPORT.test(x)) || SPORT.test(`${i.name} ${i.subcategory}`))
   : forOutfits(i);
 export const forOutfits = (i: Item) => i.usage !== "casa" && i.category !== "sleepwear" && i.category !== "underwear";
@@ -371,7 +371,7 @@ ${combos.map((c, n) => `${n + 1}. ${c.itemIds.join("+")}${c.open.length ? ` (abi
 ${STYLIST_RULES}
 Capas recomendadas por el clima: ${layerTarget(cl, sp)} sobre la base.
 
-CONTEXTO DE USO: ${SCOPE_ES[scope]}${scope === "casa" ? " (cómodo y relajado, sin producción formal)" : scope === "deporte" ? " (ropa deportiva funcional)" : ""}.
+CONTEXTO DE USO: ${SCOPE_ES[scope]}${scope === "casa" ? " (SOLO ropa de casa, cómoda; abrígala o aliviánala según la temperatura)" : scope === "deporte" ? " (ropa deportiva funcional)" : ""}.
 PEDIDO: ocasión "${req.occasion || "día a día"}"; clima: ${req.weather || "no especificado"}; estilo/ánimo: "${req.mood || "libre"}".${req.mustInclude?.length ? ` DEBE incluir: ${req.mustInclude.map((i) => i.id + " " + i.name).join(", ")}.` : ""}
 Crea ${req.count} outfits distintos usando SOLO ids del armario (cada outfit completo: arriba + abajo o vestido, calzado si hay, capas según clima). Aplica teoría del color, proporciones del cuerpo y lo aprendido del feedback (repite lo que puntuó alto, evita lo que puntuó bajo). Ordena del mejor al peor.` }], "low", "", 40_000);
   } catch (e: any) {
