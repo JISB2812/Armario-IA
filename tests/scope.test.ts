@@ -7,11 +7,10 @@ describe("forScope", () => {
     expect(forScope(it0({ category: "sleepwear" }), "dormir")).toBe(true);
     expect(forScope(it0({}), "dormir")).toBe(false);
   });
-  it("casa incluye uso casa o formalidad baja, no ropa interior", () => {
+  it("casa solo prendas de uso casa", () => {
     expect(forScope(it0({ usage: "casa" }), "casa")).toBe(true);
-    expect(forScope(it0({ formality: 1 }), "casa")).toBe(true);
-    expect(forScope(it0({ formality: 4 }), "casa")).toBe(false);
-    expect(forScope(it0({ category: "underwear", formality: 1 }), "casa")).toBe(false);
+    expect(forScope(it0({ formality: 1 }), "casa")).toBe(false);
+    expect(forScope(it0({ category: "underwear", usage: "casa" }), "casa")).toBe(false);
   });
   it("deporte por estilo o nombre", () => {
     expect(forScope(it0({ styles: ["deportivo"] }), "deporte")).toBe(true);
