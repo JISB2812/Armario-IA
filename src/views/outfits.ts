@@ -6,7 +6,7 @@ import { icon } from "../icons";
 import { esc } from "../util";
 import { sortByLayer } from "../stylist";
 import { tryOnOutfit } from "../gen";
-import { $, $$, app, buzz, toast, guard, swatches, list, render, S } from "../ui";
+import { $, $$, app, buzz, toast, guard, swatches, list, render, S, viewPhoto } from "../ui";
 
 // ======================= OUTFITS & ESTILOS =======================
 let outTab: "crear" | "guardados" | "estilos" = "crear";
@@ -19,9 +19,10 @@ export function outfitCard(o: Outfit, map: Map<string, Item>) {
   const its = o.itemIds.map((id) => map.get(id)).filter(Boolean) as Item[];
   const sorted = sortByLayer(its); its.splice(0, its.length, ...sorted);
   const open = new Set(o.openIds || []);
+  d.addEventListener("click", (e) => { const t = e.target as HTMLElement; const id = t.dataset?.ph; if (id) { const it = map.get(id); if (it) viewPhoto(it.img, it.name); } else if (t.classList?.contains("res")) viewPhoto((t as HTMLImageElement).src); });
   d.innerHTML = `<div class="row jsb"><h3 class="m0">${esc(o.title)}</h3><span class="pill acc">${o.score}/10</span></div>
   <p class="small mut">${esc(o.occasion)}</p>
-  <div class="fit my-2">${its.map((i) => `<div><img src="${i.img}"><div class="lbl">${esc(i.name)}${open.has(i.id) ? " · abierta" : ""}</div></div>`).join("")}</div>
+  <div class="fit my-2">${its.map((i) => `<div><img class="zoomable" data-ph="${i.id}" src="${i.img}"><div class="lbl">${esc(i.name)}${open.has(i.id) ? " · abierta" : ""}</div></div>`).join("")}</div>
   ${o.layering ? `<p class="small"><b>Capas:</b> ${esc(o.layering)}</p>` : ""}${o.colorNote ? `<p class="small mut">Color: ${esc(o.colorNote)}</p>` : ""}
   ${o.tryOnImg ? `<img class="res my-2" src="${o.tryOnImg}">` : ""}
   <p>${esc(o.why)}</p>${o.stylingTips?.length ? `<details class="more"><summary>Tips de estilo</summary>${list(o.stylingTips)}</details>` : ""}

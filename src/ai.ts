@@ -42,7 +42,8 @@ Principios: honestidad (si la foto no permite concluir algo, dilo), recomendacio
 Nunca hagas comentarios hirientes sobre el cuerpo; enfócate en lo que favorece.`;
 
 class ApiError extends Error { status?: number }
-async function askGemini<T extends z.ZodType>(schema: T, content: any[], system: string): Promise<z.infer<T>> {
+async function askGemini<T extends z.ZodType>(schema: T, content: any[], system: string, timeoutMs = 0): Promise<z.infer<T>> {
+  const t0 = Date.now();
   const s = settings();
   if (!s.geminiKey) throw new Error("Falta tu API key gratuita de Google. Ve a Ajustes.");
   const parts = content.map((c) => (c.type === "image" ? { inlineData: { mime_type: c.source.media_type, data: c.source.data } } : { text: c.text }));
@@ -54,13 +55,16 @@ async function askGemini<T extends z.ZodType>(schema: T, content: any[], system:
   let last: ApiError | undefined;
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const left = timeoutMs ? timeoutMs - (Date.now() - t0) : 0;
+      if (timeoutMs && left < 3000) throw Object.assign(new ApiError("La IA tardó demasiado."), { status: 408 });
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",
+        signal: timeoutMs ? AbortSignal.timeout(left) : undefined,
         headers: { "content-type": "application/json", "x-goog-api-key": s.geminiKey },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: "user", parts }],
-          generationConfig: { responseMimeType: "application/json", responseJsonSchema: js, temperature: 0.8 },
+          generationConfig: { responseMimeType: "application/json", responseJsonSchema: js, temperature: 0.8, ...(timeoutMs ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
         }),
       });
       if (res.ok) {
@@ -96,11 +100,11 @@ async function askGemini<T extends z.ZodType>(schema: T, content: any[], system:
 }
 
 const aiLimit = createLimiter(2);
-const ask = <T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = ""): Promise<z.infer<T>> => aiLimit(() => askNow(schema, content, effort, extraSystem));
-async function askNow<T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = ""): Promise<z.infer<T>> {
+const ask = <T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = "", timeoutMs = 0): Promise<z.infer<T>> => aiLimit(() => askNow(schema, content, effort, extraSystem, timeoutMs));
+async function askNow<T extends z.ZodType>(schema: T, content: any[], effort: "low" | "medium" | "high" = "medium", extraSystem = "", timeoutMs = 0): Promise<z.infer<T>> {
   const s = settings();
   const system = SYSTEM + (extraSystem ? "\n\n" + extraSystem : "");
-  if (s.provider !== "claude") return askGemini(schema, content, system);
+  if (s.provider !== "claude") return askGemini(schema, content, system, timeoutMs);
   const res = await claudeClient().beta.messages.parse({
     model: s.model || "claude-opus-5-5",
     max_tokens: 16000,
@@ -109,7 +113,7 @@ async function askNow<T extends z.ZodType>(schema: T, content: any[], effort: "l
     system,
     messages: [{ role: "user", content }],
     output_config: { effort, format: betaZodOutputFormat(schema) },
-  } as any);
+  } as any, timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : undefined);
   if (res.stop_reason === "refusal") throw new Error("La IA no pudo procesar esta solicitud. Prueba con otra foto o descripción.");
   if (res.stop_reason === "max_tokens") throw new Error("Respuesta demasiado larga; intenta con menos prendas o más específico.");
   const out = (res as any).parsed_output;
@@ -347,7 +351,7 @@ ${STYLIST_RULES}
 Capas recomendadas por el clima: ${layerTarget(cl, sp)} sobre la base.
 
 PEDIDO: ocasión "${req.occasion || "día a día"}"; clima: ${req.weather || "no especificado"}; estilo/ánimo: "${req.mood || "libre"}".${req.mustInclude?.length ? ` DEBE incluir: ${req.mustInclude.map((i) => i.id + " " + i.name).join(", ")}.` : ""}
-Crea ${req.count} outfits distintos usando SOLO ids del armario (cada outfit completo: arriba + abajo o vestido, calzado si hay, capas según clima). Aplica teoría del color, proporciones del cuerpo y lo aprendido del feedback (repite lo que puntuó alto, evita lo que puntuó bajo). Ordena del mejor al peor.` }], "high");
+Crea ${req.count} outfits distintos usando SOLO ids del armario (cada outfit completo: arriba + abajo o vestido, calzado si hay, capas según clima). Aplica teoría del color, proporciones del cuerpo y lo aprendido del feedback (repite lo que puntuó alto, evita lo que puntuó bajo). Ordena del mejor al peor.` }], "low", "", 40_000);
   } catch (e: any) {
     // sin clave / sin cuota: el motor local sigue funcionando (gratis y sin red)
     if (!combos.length) throw e;

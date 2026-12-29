@@ -183,3 +183,8 @@ label.check{display:flex;align-items:flex-start;gap:var(--sp-2);margin:0 0 var(-
 label.check input{width:auto;min-height:0;margin-top:3px;flex:none}
 /* hojas (modal): más opacas para que no se transparente el contenido de atrás */
 .modal>div{background:color-mix(in srgb,var(--bg) 97%,transparent)}
+
+.viewer{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;overflow:auto;touch-action:pinch-zoom pan-x pan-y}
+.viewer img{max-width:100vw;max-height:100vh;object-fit:contain;background:#fff;transition:transform .2s;cursor:zoom-in}
+.viewer .vx{position:fixed;top:max(16px,env(safe-area-inset-top));right:16px}
+.zoomable{cursor:zoom-in}
