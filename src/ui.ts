@@ -103,3 +103,11 @@ export function viewPhoto(src: string, alt = "") {
   document.body.appendChild(v);
   return v;
 }
+
+/** Pide aceptar una sola vez que las fotos del cuerpo/rostro se envían al proveedor de IA. */
+export function photoConsent(): boolean {
+  if (localStorage.getItem("armario-photo-ok")) return true;
+  const ok = confirm("Para este análisis se enviará tu foto al proveedor de IA que elegiste (Google o Anthropic). No se guarda en nuestros servidores. ¿Continuar?");
+  if (ok) localStorage.setItem("armario-photo-ok", "1");
+  return ok;
+}

@@ -1,7 +1,7 @@
 import { put, getRec, type Body, type Pref } from "../db";
 import * as AI from "../ai";
 import { esc } from "../util";
-import { $, app, toast, guard, pickFiles, swatches, list, seg, fileToImage, scanBody, sampleColors } from "../ui";
+import { $, app, toast, guard, pickFiles, swatches, list, seg, fileToImage, scanBody, sampleColors, photoConsent } from "../ui";
 
 // ======================= CUERPO =======================
 export async function cuerpo() {
@@ -56,7 +56,7 @@ export async function cuerpo() {
     <p class="mt-2">Forma calculada: <b>${esc(bb.shape)}</b> ${bb.skinHex ? `· Piel <span class="sw" style="background:${bb.skinHex}"></span>` : ""} ${bb.hairHex ? `· Pelo <span class="sw" style="background:${bb.hairHex}"></span>` : ""}</p>
     <button class="btn wide mt-2" id="ana">✦ ${a ? "Rehacer" : "Hacer"} análisis de imagen con IA</button></div>
     <div id="anaOut">${a ? bodyAnalysisHtml(a) : ""}</div>`;
-    $("#ana").onclick = () => guard($("#anaOut"), "La IA está analizando tu cuerpo, colorimetría y proporciones…", async () => {
+    $("#ana").onclick = () => photoConsent() && guard($("#anaOut"), "La IA está analizando tu cuerpo, colorimetría y proporciones…", async () => {
       bb.analysis = await AI.analyzeBody(bb);
       await put("profile", bb);
       $("#anaOut").innerHTML = bodyAnalysisHtml(bb.analysis);

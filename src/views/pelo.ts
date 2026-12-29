@@ -2,7 +2,7 @@ import { put, getRec, type Face } from "../db";
 import * as AI from "../ai";
 import { esc } from "../util";
 import { previewHair } from "../gen";
-import { $, $$, app, toast, guard, pickFiles, list, seg, fileToImage, scanFace } from "../ui";
+import { $, $$, app, toast, guard, pickFiles, list, seg, fileToImage, scanFace, photoConsent } from "../ui";
 
 // ======================= PELO =======================
 export async function pelo() {
@@ -59,6 +59,7 @@ export async function pelo() {
   show();
   $("#an").onclick = () => {
     if (!f.photo) return toast("Primero toma una selfie");
+    if (!photoConsent()) return;
     guard($("#hOut"), "La IA está analizando tu rostro y tipo de pelo…", async () => {
       f.analysis = await AI.analyzeHair(f, $<HTMLInputElement>("#wish").value);
       await put("profile", f);
