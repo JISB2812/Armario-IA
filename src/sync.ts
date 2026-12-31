@@ -3,7 +3,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { settings, all, getRaw, put, STORE_NAMES, onChange, type Rec, type StoreName } from "./db";
 import { mergeRecords, stripLocal } from "./util";
+import { BUCKET, offloadImgs, restoreImgs, pathOf, mimeOf, bytesOf } from "./cloudimg";
 
+// Se puede volver a ejecutar: solo crea lo que falta y no toca otras tablas del proyecto.
 export const SETUP_SQL = `create table if not exists public.armario_records (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   store text not null,
@@ -13,8 +15,20 @@ export const SETUP_SQL = `create table if not exists public.armario_records (
   primary key (user_id, store, id)
 );
 alter table public.armario_records enable row level security;
-create policy "own rows" on public.armario_records
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);`;
+alter table public.armario_records force row level security;
+drop policy if exists "own rows" on public.armario_records;
+create policy "own rows" on public.armario_records for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+revoke all on public.armario_records from anon;
+grant select, insert, update, delete on public.armario_records to authenticated;
+
+-- Fotos: bucket privado, cada usuario solo usa la carpeta con su id
+insert into storage.buckets (id, name, public) values ('armario-fotos', 'armario-fotos', false)
+  on conflict (id) do nothing;
+drop policy if exists "armario fotos propias" on storage.objects;
+create policy "armario fotos propias" on storage.objects for all to authenticated
+  using (bucket_id = 'armario-fotos' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'armario-fotos' and (storage.foldername(name))[1] = (select auth.uid())::text);`;
 
 let sb: SupabaseClient | null = null;
 let busy = false;
@@ -80,6 +94,42 @@ export async function wipeCloud() {
 export async function signOut() { await supa()?.auth.signOut(); stateCb("out"); }
 
 const LAST = "armario-lastsync";
+const SUBIDAS = "armario-fotos-subidas"; // referencias ya subidas al bucket desde este dispositivo
+let bucketOff = false; // el proyecto no tiene el bucket: las fotos viajan dentro del registro, como antes
+
+function subidas(): Set<string> {
+  try { return new Set(JSON.parse(localStorage.getItem(SUBIDAS) || "[]")); } catch { return new Set(); }
+}
+function marcarSubida(set: Set<string>, ref: string) {
+  set.add(ref);
+  const arr = [...set].slice(-5000);
+  try { localStorage.setItem(SUBIDAS, JSON.stringify(arr)); } catch { /* sin espacio: solo se volverá a intentar */ }
+}
+const sinBucket = (e: any) => /bucket not found/i.test(String(e?.message || e)) || e?.statusCode === "404" || e?.status === 404;
+
+/** Sube cada foto nueva al bucket y devuelve el registro con referencias. Sin bucket, lo deja como está. */
+async function paraSubir(c: SupabaseClient, userId: string, rec: Rec, hechas: Set<string>): Promise<Rec> {
+  if (bucketOff) return rec;
+  try {
+    return await offloadImgs(rec, async (ref, data) => {
+      if (hechas.has(ref)) return;
+      const { error } = await c.storage.from(BUCKET).upload(pathOf(userId, ref), new Blob([bytesOf(data) as BlobPart], { type: mimeOf(ref) }), { contentType: mimeOf(ref), upsert: false });
+      if (error && !/already exists|duplicate/i.test(error.message)) throw error;
+      marcarSubida(hechas, ref);
+    });
+  } catch (e) {
+    if (sinBucket(e)) { bucketOff = true; return rec; }
+    throw e;
+  }
+}
+/** Cambia las referencias de fotos del registro remoto por las imágenes (del registro local o del bucket). */
+async function alBajar(c: SupabaseClient, userId: string, remote: Rec, local: Rec | undefined): Promise<Rec> {
+  return restoreImgs(remote, local, async (ref) => {
+    const { data, error } = await c.storage.from(BUCKET).download(pathOf(userId, ref));
+    if (error || !data) throw error || new Error("No se pudo bajar una foto");
+    return new Uint8Array(await data.arrayBuffer());
+  });
+}
 export async function syncNow(): Promise<string> {
   const c = supa();
   if (!c) { stateCb("off"); return "off"; }
@@ -99,8 +149,8 @@ export async function syncNow(): Promise<string> {
       for (const row of data || []) {
         const store = row.store as StoreName;
         if (!STORE_NAMES.includes(store)) continue;
-        const cur = await getRaw(store, row.id);
-        const remote = row.data as Rec;
+        const cur = await getRaw<Rec>(store, row.id);
+        const remote = await alBajar(c, ses.user.id, row.data as Rec, cur);
         if (!cur) { await put(store, remote, { silent: true, keepTime: true }); pulled++; }
         else if (cur.updatedAt > last && cur.updatedAt !== row.updated_at) {
           // editado en ambos dispositivos desde el último sync: fusión por campo (se vuelve a subir)
@@ -111,10 +161,12 @@ export async function syncNow(): Promise<string> {
     }
     // push local changes
     let pushed = 0;
+    const hechas = subidas();
     for (const store of STORE_NAMES) {
       const recs = (await all<Rec>(store, true)).filter((r) => r.updatedAt > last);
       for (let i = 0; i < recs.length; i += 20) {
-        const batch = recs.slice(i, i + 20).map((r) => ({ store, id: r.id, updated_at: r.updatedAt, data: stripLocal(r) }));
+        const batch = [];
+        for (const r of recs.slice(i, i + 20)) batch.push({ store, id: r.id, updated_at: r.updatedAt, data: await paraSubir(c, ses.user.id, stripLocal(r), hechas) });
         const { error } = await c.from("armario_records").upsert(batch, { onConflict: "user_id,store,id" });
         if (error) throw error;
         pushed += batch.length;
