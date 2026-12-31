@@ -3,7 +3,7 @@ import { settings, saveSettings, exportAll, importAll, wipeAll } from "../db";
 import * as AI from "../ai";
 import { icon } from "../icons";
 import { esc, formatBytes } from "../util";
-import { SETUP_SQL, signInGoogle, resetPassword, supaConf, signIn, signOut, wipeCloud, syncNow, session, resetClient } from "../sync";
+import { SETUP_SQL, signInGoogle, resetPassword, supaConf, builtInConf, cambioDeProyecto, signIn, signOut, wipeCloud, limpiarFotos, syncNow, session, resetClient } from "../sync";
 import { $, $$, app, toast, guard, S, standalone, installApp } from "../ui";
 import { T } from "../text";
 
@@ -50,8 +50,8 @@ export async function ajustes() {
     <details><summary class="small">Ver SQL</summary><textarea readonly style="min-height:180px;font-family:monospace;font-size:12px">${esc(SETUP_SQL)}</textarea></details>
     <label>Project URL</label><input id="su" value="${esc(s.sbUrl || supaConf().url)}" placeholder="https://xxxx.supabase.co">
     <label>Anon / publishable key</label><input id="sk" value="${esc(s.sbKey || supaConf().key)}">
-    <button class="btn sec mt-2" id="sv3">Guardar conexión</button>
-    <div id="acct" class="mt-3">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div><button class="btn bad sm mt-2" id="wc">🗑 Borrar mis datos de la nube</button><p class="small mut" style="margin:4px 0 0">Borra lo sincronizado en tu Supabase. Lo de este dispositivo no se toca; los cambios nuevos se seguirán subiendo mientras tengas la sesión abierta.</p>` : supaConf().url ? `<button class="btn wide" id="gg">Continuar con Google</button><p class="small mut tc">o con correo</p><label>Correo</label><input id="em" type="email" autocomplete="email"><label>Contraseña</label><input id="pw" type="password" autocomplete="current-password"><div class="row mt-2"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div><button class="btn ghost sm" id="rp">Olvidé mi contraseña</button>` : ""}</div>
+    <button class="btn sec mt-2" id="sv3">Guardar conexión</button>${builtInConf().url && s.sbUrl && s.sbUrl !== builtInConf().url ? `<button class="btn sec mt-2" id="sv4">Usar la nube incluida en la app</button><p class="small mut" style="margin:4px 0 0">Este equipo usa otro proyecto guardado. Al cambiar, tus datos de este equipo se suben a la nube incluida cuando inicies sesión.</p>` : ""}
+    <div id="acct" class="mt-3">${ses ? `<p>Conectado como <b>${esc(ses.user.email)}</b></p><div class="row"><button class="btn" id="sn">Sincronizar ahora</button><button class="btn sec" id="so">Cerrar sesión</button></div><button class="btn sec sm mt-2" id="lf">🧹 Limpiar fotos sin uso</button> <button class="btn bad sm mt-2" id="wc">🗑 Borrar mis datos de la nube</button><p class="small mut" style="margin:4px 0 0">Borra lo sincronizado en tu Supabase. Lo de este dispositivo no se toca; los cambios nuevos se seguirán subiendo mientras tengas la sesión abierta.</p>` : supaConf().url ? `<button class="btn wide" id="gg">Continuar con Google</button><p class="small mut tc">o con correo</p><label>Correo</label><input id="em" type="email" autocomplete="email"><label>Contraseña</label><input id="pw" type="password" autocomplete="current-password"><div class="row mt-2"><button class="btn" id="li">Entrar</button><button class="btn sec" id="su2">Crear cuenta</button></div><button class="btn ghost sm" id="rp">Olvidé mi contraseña</button>` : ""}</div>
   </div>
   <div class="card"><h3>Respaldo</h3><p class="small mut">Tus fotos y datos viven solo en este dispositivo. Haz un respaldo de vez en cuando.${lastBackup ? ` Último respaldo: ${esc(lastBackup)}.` : " Aún no has hecho uno."}</p><div class="row"><button class="btn sec" id="ex">⬇ Exportar todo</button><button class="btn sec" id="im">⬆ Importar</button></div><p class="small mut" id="stor"></p></div>
   <div class="card"><h3>Privacidad y datos</h3><p class="small mut">Las API keys nunca se incluyen en el respaldo ni se sincronizan. Puedes borrar todo lo guardado en este dispositivo (prendas, outfits, fotos y ajustes).</p><button class="btn bad sm" id="wipe">🗑 Borrar todos mis datos</button></div></details>
@@ -71,7 +71,7 @@ export async function ajustes() {
   $("#sv").onclick = () => { readAI(); toast(T.guardado); };
   $("#tk").onclick = async () => { readAI(); await guard(null, "", async () => { await AI.testKey(); toast(T.laApiKeyFunciona); }); };
   $("#sv2").onclick = () => { saveSettings({ falKey: $<HTMLInputElement>("#fk").value.trim(), falEditModel: $<HTMLInputElement>("#fm").value.trim() }); toast(T.guardado); };
-  $("#sv3").onclick = () => { saveSettings({ sbUrl: $<HTMLInputElement>("#su").value.trim(), sbKey: $<HTMLInputElement>("#sk").value.trim() }); resetClient(); startSync(); ajustes(); };
+  $("#sv3").onclick = () => { const antes = supaConf().url; saveSettings({ sbUrl: $<HTMLInputElement>("#su").value.trim(), sbKey: $<HTMLInputElement>("#sk").value.trim() }); if (supaConf().url !== antes) cambioDeProyecto(); resetClient(); startSync(); ajustes(); };
   const auth = async (create: boolean) => guard(null, "", async () => {
     const r = await signIn($<HTMLInputElement>("#em").value.trim(), $<HTMLInputElement>("#pw").value, create);
     toast(r === "confirm" ? "Revisa tu correo para confirmar la cuenta y luego entra" : "✅ Conectado y sincronizado", 4000);
@@ -83,6 +83,11 @@ export async function ajustes() {
   $("#su2") && ($("#su2").onclick = () => auth(true));
   $("#sn") && ($("#sn").onclick = () => guard(null, "", async () => toast("Sincronizado " + (await syncNow()))));
   $("#so") && ($("#so").onclick = async () => { await signOut(); ajustes(); });
+  $("#sv4") && ($("#sv4").onclick = () => { saveSettings({ sbUrl: "", sbKey: "" }); cambioDeProyecto(); startSync(); ajustes(); });
+  $("#lf") && ($("#lf").onclick = async () => {
+    if (!confirm("¿Borrar de la nube las fotos que ya no usa ninguna prenda ni outfit? Las de tus prendas actuales se mantienen.")) return;
+    await guard(null, "", async () => { const n = await limpiarFotos(); toast(n ? `Se borraron ${n} fotos sin uso` : "No había fotos sin uso"); });
+  });
   $("#wc") && ($("#wc").onclick = async () => {
     if (!confirm("¿Borrar de la nube todas tus prendas, outfits y fotos sincronizadas? Lo de este dispositivo se mantiene.")) return;
     await guard(null, "", async () => { await wipeCloud(); toast(T.datosDeLaNube); });

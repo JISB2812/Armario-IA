@@ -6,7 +6,7 @@ Armario digital + estilista personal con IA (Claude). PWA instalable en Chrome y
 - **Armario**: fotografía tu ropa; Claude detecta y cataloga cada prenda.
 - **Outfits y estilos**: combinaciones por ocasión/clima/ánimo; aprende de tus ★ y de lo que usas.
 - **Pelo**: forma de rostro + cortes recomendados + instrucciones para el barbero. Previsualización fotorrealista opcional (fal.ai).
-- **Sync** APK ↔ Chrome con tu propio Supabase (SQL en Ajustes).
+- **Sync** APK ↔ Chrome con tu propio Supabase (SQL en Ajustes). Las fotos se guardan en el bucket privado `armario-fotos` (carpeta por usuario) y en la tabla queda solo una referencia; si el proyecto no tiene el bucket, viajan dentro del registro como antes. Para incluir un proyecto en la app, define las variables de Actions `SUPABASE_URL` y `SUPABASE_KEY`.
 
 IA por defecto: Google Gemini (plan gratuito, key en aistudio.google.com/apikey); opcional Claude. Las keys las ingresa el usuario en Ajustes y se guardan solo en su dispositivo.
 
