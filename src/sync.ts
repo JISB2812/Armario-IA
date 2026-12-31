@@ -151,7 +151,7 @@ export async function limpiarFotos(): Promise<number> {
 }
 
 /** Sube cada foto nueva al bucket y devuelve el registro con referencias. Sin bucket, lo deja como está. */
-async function paraSubir(c: SupabaseClient, userId: string, rec: Rec, hechas: Set<string>): Promise<Rec> {
+export async function paraSubir(c: SupabaseClient, userId: string, rec: Rec, hechas: Set<string>): Promise<Rec> {
   if (bucketOff) return rec;
   try {
     return await offloadImgs(rec, async (ref, data) => {
@@ -166,7 +166,7 @@ async function paraSubir(c: SupabaseClient, userId: string, rec: Rec, hechas: Se
   }
 }
 /** Cambia las referencias de fotos del registro remoto por las imágenes (del registro local o del bucket). */
-async function alBajar(c: SupabaseClient, userId: string, remote: Rec, local: Rec | undefined): Promise<Rec> {
+export async function alBajar(c: SupabaseClient, userId: string, remote: Rec, local: Rec | undefined): Promise<Rec> {
   return restoreImgs(remote, local, async (ref) => {
     const { data, error } = await c.storage.from(BUCKET).download(pathOf(userId, ref));
     if (error || !data) throw error || new Error("No se pudo bajar una foto");
