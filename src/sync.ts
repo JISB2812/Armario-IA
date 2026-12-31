@@ -43,6 +43,8 @@ export function supaConf() {
   const s = settings();
   return { url: s.sbUrl || ENV.VITE_SUPABASE_URL || "", key: s.sbKey || ENV.VITE_SUPABASE_KEY || "" };
 }
+/** Proyecto incluido al compilar (si hay). Sirve para volver a él cuando el equipo tiene otro guardado en Ajustes. */
+export function builtInConf() { return { url: ENV.VITE_SUPABASE_URL || "", key: ENV.VITE_SUPABASE_KEY || "" }; }
 export function supa() {
   const { url, key } = supaConf();
   if (!url || !key) return null;
@@ -50,6 +52,8 @@ export function supa() {
   return sb;
 }
 export function resetClient() { sb = null; }
+/** Al cambiar de proyecto: la próxima sincronización sube todo lo de este equipo, no solo lo cambiado. */
+export function cambioDeProyecto() { localStorage.removeItem(LAST); localStorage.removeItem(SUBIDAS); bucketOff = false; resetClient(); }
 
 export async function session() {
   const c = supa();
@@ -89,6 +93,8 @@ export async function wipeCloud() {
   if (!c || !ses) throw new Error("Inicia sesión para borrar tus datos de la nube");
   const { error } = await c.from("armario_records").delete().eq("user_id", ses.user.id);
   if (error) throw error;
+  await borrarFotos(c, ses.user.id, () => true).catch((e) => { if (!sinBucket(e)) throw e; });
+  localStorage.removeItem(SUBIDAS);
   localStorage.setItem(LAST, String(Date.now())); // solo subirá cambios nuevos; cierra sesión para dejar de sincronizar
 }
 export async function signOut() { await supa()?.auth.signOut(); stateCb("out"); }
@@ -106,6 +112,43 @@ function marcarSubida(set: Set<string>, ref: string) {
   try { localStorage.setItem(SUBIDAS, JSON.stringify(arr)); } catch { /* sin espacio: solo se volverá a intentar */ }
 }
 const sinBucket = (e: any) => /bucket not found/i.test(String(e?.message || e)) || e?.statusCode === "404" || e?.status === 404;
+
+/** Lista las fotos de la carpeta del usuario en el bucket y borra las que `borrar(nombre)` indique. Devuelve cuántas borró. */
+async function borrarFotos(c: SupabaseClient, userId: string, borrar: (nombre: string) => boolean): Promise<number> {
+  const quitar: string[] = [];
+  for (let off = 0; ; off += 1000) {
+    const { data, error } = await c.storage.from(BUCKET).list(userId, { limit: 1000, offset: off });
+    if (error) throw error;
+    for (const f of data || []) if (f.name && borrar(f.name)) quitar.push(`${userId}/${f.name}`);
+    if (!data || data.length < 1000) break;
+  }
+  for (let i = 0; i < quitar.length; i += 100) {
+    const { error } = await c.storage.from(BUCKET).remove(quitar.slice(i, i + 100));
+    if (error) throw error;
+  }
+  return quitar.length;
+}
+
+/**
+ * Borra del bucket las fotos que ya no usa ningún registro de la nube (prendas borradas, fotos cambiadas).
+ * Revisa todas las filas de la nube, no solo las de este equipo, para no quitar fotos que otro equipo usa.
+ */
+export async function limpiarFotos(): Promise<number> {
+  const c = supa();
+  const ses = await session();
+  if (!c || !ses) throw new Error("Inicia sesión para limpiar las fotos de la nube");
+  await syncNow();   // primero sube lo pendiente de este equipo
+  const usadas = new Set<string>();
+  for (let from = 0; ; from += 500) {
+    const { data, error } = await c.from("armario_records").select("data").range(from, from + 499);
+    if (error) throw error;
+    for (const row of data || []) JSON.stringify(row.data).replace(/sbimg:([0-9a-f]{64}\.(?:png|jpg|webp|gif))/g, (_m, n) => { usadas.add(n); return ""; });
+    if (!data || data.length < 500) break;
+  }
+  const n = await borrarFotos(c, ses.user.id, (nombre) => !usadas.has(nombre));
+  localStorage.removeItem(SUBIDAS);
+  return n;
+}
 
 /** Sube cada foto nueva al bucket y devuelve el registro con referencias. Sin bucket, lo deja como está. */
 async function paraSubir(c: SupabaseClient, userId: string, rec: Rec, hechas: Set<string>): Promise<Rec> {
