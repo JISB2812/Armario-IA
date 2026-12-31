@@ -1,7 +1,7 @@
 import { itemModal } from "./armario";
 import { all, put, getRec, remove, type Item, type Inventory, type InvSnap } from "../db";
 import * as AI from "../ai";
-import { esc } from "../util";
+import { esc, idleItems } from "../util";
 import { $, $$, app, buzz, toast, guard, list } from "../ui";
 import { T } from "../text";
 
@@ -27,6 +27,7 @@ export async function inventario() {
   const casa = items.filter((i) => i.usage === "casa").length;
   const byCat = Object.fromEntries(AI.CATS.map((c) => [c, items.filter((i) => i.category === c).length]));
   const unrated = items.filter((i) => !i.condition);
+  const idle = idleItems(items);
   const row = (i: Item, why: string, acts: string) => `<div class="row" style="flex-wrap:nowrap;align-items:center;margin:6px 0"><img src="${i.thumb || i.img}" style="width:52px;height:52px;object-fit:contain;background:#fff;border-radius:10px;flex:none"><div style="flex:1;min-width:0"><b class="small">${esc(i.name)}</b><div class="small mut">${esc(why)}</div></div>${acts}</div>`;
   app.innerHTML = `
   <div class="row sb"><h1>Inventario</h1><a class="pill acc" href="#/armario">← Armario</a></div>
@@ -38,6 +39,7 @@ export async function inventario() {
   ${a.stained.length ? `<div class="card"><h3>Manchadas / sucias</h3>${a.stained.map((i) => row(i, (i.conditionNote || "Manchada") + (i.usage === "casa" ? " · ya es de casa" : ""), i.usage === "casa" ? "" : `<button class="btn sec sm" data-home="${i.id}">Para la casa</button>`)).join("")}</div>` : ""}
   ${a.replace.length ? `<div class="card"><h3>Conviene reemplazar</h3>${a.replace.map((i) => row(i, i.conditionNote || (i.condition === "desgastada" ? "Desgastada" : `Muy usada (${i.wornCount}x)`), `<button class="btn sec sm" data-open="${i.id}">Ver</button>`)).join("")}</div>` : ""}
   ${a.missing.length ? `<div class="card"><h3>Te falta</h3>${list(a.missing)}</div>` : ""}
+  ${idle.length ? `<div class="card"><h3>Sin usar hace tiempo</h3><p class="small mut">Si no te la pones hace meses, puedes donarla o dejarla para la casa.</p>${idle.slice(0, 12).map(({ item: i, why }) => row(i, why, `<button class="btn sec sm" data-home="${i.id}">Para la casa</button>`)).join("")}${idle.length > 12 ? `<p class="small mut">Y ${idle.length - 12} más.</p>` : ""}</div>` : ""}
   <div class="card"><h3>Revisión con IA</h3><p class="small mut">Analiza todo el armario: qué reemplazar, qué botar y qué comprar primero.</p><button class="btn wide" id="rv">✦ Revisar inventario</button><div id="rvOut"></div></div>
   <div class="card"><div class="row sb"><h3 class="m0">Historial</h3><button class="btn sec sm" id="snap">Guardar foto de hoy</button></div>
   ${inv.snaps.length ? [...inv.snaps].reverse().map((s, k, arr) => { const prev = arr[k + 1]; const d = prev ? s.total - prev.total : 0; return `<details class="more"><summary>${new Date(s.t).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" })} · ${s.total} prendas${prev ? ` (${d >= 0 ? "+" : ""}${d})` : ""}</summary><p class="small">Salir ${s.salir} · Casa ${s.casa} · Por cambiar/botar ${s.replace}</p><p class="small mut">${Object.entries(s.byCat).filter(([, n]) => n).map(([c, n]) => `${AI.CAT_ES[c]}: ${n}`).join(" · ")}</p>${s.missing.length ? `<p class="small">Faltaba:</p>${list(s.missing)}` : ""}${s.discard.length ? `<p class="small">Para botar:</p>${list(s.discard)}` : ""}</details>`; }).join("") : '<p class="small mut">Aún no hay registros. Guarda uno para ir viendo cómo evoluciona tu armario.</p>'}</div>`;

@@ -4,7 +4,7 @@ import * as G from "../garment";
 import { sanitizeBox } from "../garment";
 import { makeThumb } from "../img";
 import { icon } from "../icons";
-import { esc, friendlyError } from "../util";
+import { esc, friendlyError, sameDay } from "../util";
 import { $, $$, app, buzz, toast, guard, pickFiles, modal, viewPhoto, swatches, S, fileToImage, normalizeFile, crop } from "../ui";
 import { T } from "../text";
 
@@ -233,7 +233,12 @@ export function itemModal(i: Item) {
     await put("items", i); m.remove(); armario();
   };
   $("#fav", m).onclick = async () => { i.favorite = !i.favorite; buzz(); await put("items", i); $("#fav", m).textContent = i.favorite ? "★ Favorita" : "☆ Favorita"; };
-  $("#worn", m).onclick = async () => { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); toast(T.registrado); };
+  $("#worn", m).onclick = async () => {
+    if (i.lastWorn && sameDay(i.lastWorn, Date.now())) return toast(T.yaLaMarcasteHoy);
+    const prev = { wornCount: i.wornCount, lastWorn: i.lastWorn };
+    i.wornCount++; i.lastWorn = Date.now(); await put("items", i);
+    toast(T.registrado, 6000, { label: "Deshacer", fn: async () => { Object.assign(i, prev); await put("items", i); } });
+  };
   $("#del", m).onclick = async () => {
     const snap = { ...i };
     await remove("items", i.id); m.remove(); armario(); buzz(20);
