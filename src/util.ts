@@ -142,3 +142,32 @@ export function lruTrim(order: string[], key: string, max: number): { order: str
   const drop = next.length > max ? next.slice(0, next.length - max) : [];
   return { order: next.slice(drop.length), drop };
 }
+
+/** ¿Las dos fechas caen el mismo día (hora local)? */
+export function sameDay(a: number, b: number) {
+  const x = new Date(a), y = new Date(b);
+  return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate();
+}
+
+/** Momento en que se creó un registro, leído de su id (`uid()` empieza con Date.now() en base 36). */
+export function createdFromId(id: string): number | undefined {
+  if (typeof id !== "string" || id.length < 8) return undefined;
+  const t = parseInt(id.slice(0, -6), 36);
+  return Number.isFinite(t) && t > 1.5e12 && t < 4.1e12 ? t : undefined;
+}
+
+/** Prendas para salir, en buen estado, que llevan mucho sin usarse: candidatas a donar o pasar a la casa. */
+export function idleItems<T extends { id: string; lastWorn?: number; wornCount: number; usage?: string; condition?: string; category: string }>(items: T[], now = Date.now(), wornDays = 180, newDays = 90): { item: T; why: string }[] {
+  const out: { item: T; why: string }[] = [];
+  for (const i of items) {
+    if (i.usage === "casa" || i.condition === "deteriorada" || i.condition === "manchada" || i.condition === "desgastada" || i.category === "underwear") continue; // las dañadas ya salen en su propia lista
+    if (i.lastWorn) {
+      const d = Math.floor((now - i.lastWorn) / 864e5);
+      if (d > wornDays) out.push({ item: i, why: `Sin usar hace ${d >= 365 ? `más de ${Math.floor(d / 365)} año${d >= 730 ? "s" : ""}` : `${Math.floor(d / 30)} meses`}` });
+    } else if (!i.wornCount) {
+      const c = createdFromId(i.id);
+      if (c && now - c > newDays * 864e5) out.push({ item: i, why: `Nunca usada desde que la agregaste (${Math.floor((now - c) / 864e5 / 30)} meses)` });
+    }
+  }
+  return out.sort((a, b) => (a.item.lastWorn ?? 0) - (b.item.lastWorn ?? 0));
+}

@@ -3,7 +3,7 @@ import { all, put, getRec, remove, uid, type Item, type Outfit, type Body, type 
 import * as AI from "../ai";
 import { outfitCollage } from "../img";
 import { icon } from "../icons";
-import { esc } from "../util";
+import { esc, sameDay } from "../util";
 import { sortByLayer } from "../stylist";
 import { tryOnOutfit } from "../gen";
 import { $, $$, app, buzz, toast, guard, swatches, list, render, S, viewPhoto } from "../ui";
@@ -50,9 +50,18 @@ export function outfitCard(o: Outfit, map: Map<string, Item>) {
     if (!a) return;
     if (a === "save") { buzz(); o.saved = !o.saved; await put("outfits", o); (e.target as HTMLElement).textContent = o.saved ? "✓ Guardado" : "Guardar"; }
     if (a === "worn") {
-      o.worn = [...(o.worn || []), Date.now()]; o.saved = true; await put("outfits", o);
-      for (const i of its) { i.wornCount++; i.lastWorn = Date.now(); await put("items", i); }
-      toast(T.registradoEnTuHistorial); maybeLearn();
+      const now = Date.now();
+      if (o.worn?.some((t) => sameDay(t, now))) return toast(T.yaLoMarcasteHoy);
+      const prevO = { worn: o.worn, saved: o.saved };
+      const prevI = its.map((i) => ({ i, wornCount: i.wornCount, lastWorn: i.lastWorn }));
+      o.worn = [...(o.worn || []), now]; o.saved = true; await put("outfits", o);
+      // una prenda ya marcada hoy (sola o en otro outfit) no suma otro uso
+      for (const i of its) { if (i.lastWorn && sameDay(i.lastWorn, now)) continue; i.wornCount++; i.lastWorn = now; await put("items", i); }
+      toast(T.registradoEnTuHistorial, 6000, { label: "Deshacer", fn: async () => {
+        Object.assign(o, prevO); await put("outfits", o);
+        for (const p of prevI) { p.i.wornCount = p.wornCount; p.i.lastWorn = p.lastWorn; await put("items", p.i); }
+      } });
+      maybeLearn();
     }
     if (a === "del") {
       const snap = { ...o };

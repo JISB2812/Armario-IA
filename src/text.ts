@@ -24,6 +24,8 @@ export const T = {
   primeroTomaLaFoto: "Primero toma la foto frontal",
   primeroTomaUnaSelfie: "Primero toma una selfie",
   registrado: "Registrado",
+  yaLaMarcasteHoy: "Ya la marcaste como usada hoy",
+  yaLoMarcasteHoy: "Ya marcaste este outfit hoy",
   registradoEnTuHistorial: "Registrado en tu historial",
   registroGuardado: "Registro guardado",
   respaldoDescargado: "Respaldo descargado",
